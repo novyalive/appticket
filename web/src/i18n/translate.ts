@@ -85,6 +85,7 @@ const refusals: Partial<Record<NonNullable<Refused['code']>, Key>> = {
   // A text begun before a passage was removed: the composer reads the draft again by itself.
   passage_removed: 'error.passageRemoved',
   passage_changed: 'error.passageChanged',
+  sender_not_whole: 'error.senderNotWhole',
   // The panel reads what it concerns again, and shows it.
   anonymising_changed: 'error.anonymisingChanged',
   already_anonymised: 'error.alreadyAnonymised',

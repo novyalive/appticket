@@ -50,7 +50,7 @@ use crate::customer_access::{CustomerAccess, DefaultCustomerAccess};
 use crate::error::Result;
 use crate::faults::{EndedBy, FaultOf, Reason};
 use crate::installation_key;
-use crate::pages::{self, Before};
+use crate::pages::{self, PageEnd};
 use crate::removed_passages::WrittenOn;
 use crate::roles::Permission;
 use crate::sentences::PerLanguage;
@@ -2451,7 +2451,7 @@ pub struct SecurityRecordPage {
 pub async fn list(
     db: &PgPool,
     filters: &Filters,
-    before: Option<Before>,
+    before: Option<PageEnd>,
 ) -> Result<SecurityRecordPage> {
     let bound = filters.bound(&mut *db.acquire().await?).await?;
     // One more than a page, to tell whether there are older ones.
@@ -2470,7 +2470,7 @@ pub async fn list(
         .bind(PAGE as i64 + 1)
         .fetch_all(db)
         .await?;
-    let (mut entries, next) = pages::page(entries, PAGE, |last| Before {
+    let (mut entries, next) = pages::page(entries, PAGE, |last| PageEnd {
         at: last.at,
         id: last.id,
     });

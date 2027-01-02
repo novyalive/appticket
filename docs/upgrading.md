@@ -52,6 +52,9 @@ the one before may not run on the database they leave: going back then means res
 
 ### What the upgrade does
 
+- The inbox goes on past its 200 oldest messages, and its number in the bar and on the bench is of all that wait, so
+  that it can be higher than before. It is searched by sender, and all the messages of an address can be
+  [discarded at once](guide/inbox.md#discarding-all-from-one-sender).
 - The e-mail with a link to sign in to the portal greets every requester alike, without their name.
 - The MeshCentral add-on colours the volumes that are nearly full in an asset's live details: a warning
   from 90% used, a problem from 95%. Those below 90%, which had no state, are now ok. The asset's
@@ -352,6 +355,17 @@ below before that too.
 - Messages, notes, drafts and proposals say in `removed_passages` where a passage was removed from their text,
   which has `[removed]` there; it is empty for every other. So do `message.received` events, when a passage was
   removed before they were delivered, and `GET /api/inbox` in `preview_removed_passages`.
+- **`GET /api/inbox` comes in pages.** Its answer is still the list of the oldest messages, 200 at most. When more
+  wait, it now has the header `hd-next-cursor`: ask again with its value as `cursor`, until an answer comes without
+  it. `limit` asks for shorter pages, and `sender` for the messages of a whole address or a whole domain; what
+  is neither is refused (400, `sender_not_whole`). A script that only ever read the first 200 goes on working.
+- **`GET /api/inbox/count` counts every message that waits,** and how many of them are near the limit or past it, where
+  it stopped at 200.
+- `GET /api/inbox/from-address?address=ada@example.com` says how many messages from an address wait, in `messages`, and
+  `POST /api/inbox/from-address/discard` discards them: `{"address": "ada@example.com", "as_of": "…"}`, with the
+  `as_of` that came with the number, so that none that came after is discarded. It answers how many it did, in
+  `discarded`. Both are for an agent who sorts the inbox. When it is refused or fails halfway, the same request
+  does the rest.
 - Tickets and drafts have `removals`, how many times passages were removed there. The requests that write a
   text on a ticket (`/replies`, `/notes`, `/draft`, `/announcements` and `/resolve-children`) take it as it was when
   the text was begun, and are refused (409, `passage_removed`) once a passage was removed since. Scripts go on

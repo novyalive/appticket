@@ -6469,10 +6469,51 @@
         "tags": [
           "inbox"
         ],
-        "summary": "Messages waiting in the inbox, oldest first. An agent limited to some customers gets only the\nmessages whose sender leads to one of them for certain: a departed requester, or an address or\ndomain of an offboarded customer, with nothing about the sender leading to another customer.",
+        "summary": "Messages waiting in the inbox, a page at a time, oldest first. An agent limited to some customers gets\nonly the messages whose sender leads to one of them for certain: a departed requester, or an address or\ndomain of an offboarded customer, with nothing about the sender leading to another customer.",
+        "description": "A page that is not the last answers with the header `hd-next-cursor`: asked again with it as `cursor`, and\nthe same `sender`, the inbox goes on from there. Every page is of the customer access of its own request. A\nmessage that waits all the while comes once, whatever arrives or is sorted meanwhile. One that arrives\ncomes after those read, but for one saved late, or received by a core whose clock is behind, whose place can\nbe before the last ones read: it is there when the inbox is read again from its first page.",
         "operationId": "list_inbox",
+        "parameters": [
+          {
+            "name": "sender",
+            "in": "query",
+            "description": "Whose messages: a whole address such as `ada@example.com`, or a whole domain such as `example.com` or\n`@example.com`, which does not stand for its subdomains. In any case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many messages a page holds at most, from 1 to 200; 200 when omitted.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Where the page starts: the `hd-next-cursor` the page before answered with, asked with the same\nsender. None for the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "headers": {
+              "hd-next-cursor": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The cursor of the next page; absent on the last page"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6480,6 +6521,16 @@
                   "items": {
                     "$ref": "#/components/schemas/InboxMessage"
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A size or a cursor that cannot be, or a sender that is neither a whole address nor a whole domain (`sender_not_whole`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -6577,7 +6628,7 @@
         "tags": [
           "inbox"
         ],
-        "summary": "How many messages the inbox lists to the agent, and how many of them are near or past the inbox\ntime limit, without the messages.",
+        "summary": "How many messages the inbox lists to the agent, in all its pages, and how many of them are near or past the inbox\ntime limit, without the messages.",
         "operationId": "count_inbox",
         "responses": {
           "200": {
@@ -6590,6 +6641,130 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/from-address": {
+      "get": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "How many messages from an address wait in the inbox, of those the agent sees there, before they are all\ndiscarded with `POST /api/inbox/from-address/discard`. It needs the permission to sort the inbox.",
+        "operationId": "waiting_from",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "query",
+            "description": "A whole address such as `ada@example.com`, in any case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitingFromAddress"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/from-address/discard": {
+      "post": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Discards the messages from an address that waited in the inbox when their number was read, of those the agent\nsees there, each as if by hand. One that came after stays, and one sorted meanwhile is left as it is.\nIt goes on when whoever asked goes away. When it is refused or fails halfway, the same request does the\nrest.",
+        "operationId": "discard_all",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscardAll"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Discarded"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -16811,6 +16986,37 @@
           "outbound"
         ]
       },
+      "DiscardAll": {
+        "type": "object",
+        "required": [
+          "address",
+          "as_of"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The whole address, in any case."
+          },
+          "as_of": {
+            "type": "string",
+            "description": "The `as_of` that came with the number of messages, which the agent confirms."
+          }
+        }
+      },
+      "Discarded": {
+        "type": "object",
+        "required": [
+          "discarded"
+        ],
+        "properties": {
+          "discarded": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many messages were discarded. Fewer than the number shown when some were sorted, or changed,\nmeanwhile.",
+            "minimum": 0
+          }
+        }
+      },
       "DiscardedMessagesConcerned": {
         "type": "object",
         "description": "How many discarded messages a retention time concerns at once.",
@@ -17500,7 +17706,7 @@
           },
           "waiting": {
             "type": "integer",
-            "description": "As many as the inbox lists to the agent.",
+            "description": "As many as the inbox lists to the agent in all its pages, without a search.",
             "minimum": 0
           }
         }
@@ -19848,6 +20054,7 @@
           "unencrypted_not_acknowledged",
           "passage_removed",
           "passage_changed",
+          "sender_not_whole",
           "anonymising_changed",
           "already_anonymised",
           "not_from_own_pages",
@@ -25449,6 +25656,25 @@
           },
           "reason": {
             "$ref": "#/components/schemas/WaitingReason"
+          }
+        }
+      },
+      "WaitingFromAddress": {
+        "type": "object",
+        "description": "The messages from an address that wait in the inbox.",
+        "required": [
+          "messages",
+          "as_of"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "description": "What `POST /api/inbox/from-address/discard` takes as `as_of`, to discard these and none that comes after."
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them the agent sees there."
           }
         }
       },

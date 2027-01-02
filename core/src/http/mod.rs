@@ -27,7 +27,7 @@ use crate::installation_key::InstallationKey;
 use crate::known_browsers::{self, Marks};
 use crate::mail_status::MailStatus;
 use crate::outbound::Sender;
-use crate::pages::Before;
+use crate::pages::PageEnd;
 use crate::passwords::{PasswordRefused, Passwords, Turn};
 use crate::security_record::Recording;
 use crate::security_record::retention::RetentionNotConfirmed;
@@ -700,6 +700,8 @@ pub enum ApiError {
     PassageRemoved,
     /// A passage to remove that the text does not have there any more.
     PassageChanged,
+    /// The inbox searched by what is neither a whole address nor a whole domain.
+    SenderNotWhole,
     /// Anonymising confirmed for something else than what it concerns now.
     AnonymisingChanged(String),
     /// Anonymising confirmed for who, or what, is anonymised already: the sentence that says so.
@@ -836,6 +838,15 @@ impl IntoResponse for ApiError {
                 (
                     StatusCode::CONFLICT,
                     crate::error::Error::PassageChanged.to_string(),
+                )
+            }
+            ApiError::SenderNotWhole => {
+                code = Some(ProblemCode::SenderNotWhole);
+                (
+                    StatusCode::BAD_REQUEST,
+                    "the sender must be a whole address, such as ada@example.com, or a whole \
+                     domain, such as example.com"
+                        .into(),
                 )
             }
             ApiError::AnonymisingChanged(now) => {
@@ -1069,7 +1080,7 @@ fn optional_id(value: Option<&str>, what: &str) -> Result<Option<Uuid>, ApiError
 
 /// The end of the page read last, which a list read in pages is asked to go on from: `None` for its
 /// first page; `of` names the list in the refusal.
-fn page_before(value: Option<&str>, of: &str) -> Result<Option<Before>, ApiError> {
+fn page_before(value: Option<&str>, of: &str) -> Result<Option<PageEnd>, ApiError> {
     match value.map(str::trim) {
         None | Some("") => Ok(None),
         Some(before) => before.parse().map(Some).map_err(|()| {
@@ -1194,6 +1205,8 @@ pub enum ProblemCode {
     /// A passage to remove that the text does not have there any more, or in a conversation that changed
     /// just then: nothing was removed.
     PassageChanged,
+    /// The inbox searched by something that is neither a whole address nor a whole domain.
+    SenderNotWhole,
     /// Anonymising confirmed for something else than what it concerns now, which `error` says in short:
     /// nothing was changed.
     AnonymisingChanged,

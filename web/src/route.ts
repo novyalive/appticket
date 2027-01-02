@@ -106,7 +106,8 @@ export const noSecurityRecordFilters: SecurityRecordFilters = {
 
 export type Route =
   | { view: 'tickets'; filters: TicketFilters }
-  | { view: 'inbox' }
+  /** `sender`: whose messages alone, a whole address or domain as the agent typed it; '' for all. */
+  | { view: 'inbox'; sender: string }
   | { view: 'ticket'; number: number }
   /** The panel of a new ticket, over the bench: the asset and the customer it starts from, as the address has them; '' for none. */
   | { view: 'newTicket'; asset: string; customer: string }
@@ -148,6 +149,10 @@ export function newTicketHref({ asset = '', customer = '' }: { asset?: string; c
 /** What a ticket is called where the page says where it goes. */
 export const ticketName = (number: number, title: string) => `#${number}, ${title}`
 export const inboxHref = '#/inbox'
+/** The inbox narrowed to a sender, a whole address or domain; to nobody for ''. */
+export const inboxOfHref = (sender: string) => (sender ? `${inboxHref}?sender=${encodeURIComponent(sender)}` : inboxHref)
+/** Whether what the inbox is narrowed to is an address, and no domain with or without its `@`. */
+export const isAddress = (sender: string) => sender.lastIndexOf('@') > 0
 export const customersHref = '#/customers'
 export const importHref = '#/customers/import'
 /** A customer's page, at one of its tabs when given. */
@@ -343,7 +348,8 @@ function parseFilters(search: string): TicketFilters {
 }
 
 export function parseRoute(hash: string): Route {
-  if (hash === inboxHref) return { view: 'inbox' }
+  const inbox = /^#\/inbox(?:\?(.*))?$/.exec(hash)
+  if (inbox) return { view: 'inbox', sender: new URLSearchParams(inbox[1] ?? '').get('sender')?.trim() ?? '' }
   if (hash === assetListHref) return { view: 'assets', filters: defaultAssetFilters }
   const assets = /^#\/assets\?(.*)$/.exec(hash)
   if (assets) return { view: 'assets', filters: parseAssetFilters(assets[1]) }

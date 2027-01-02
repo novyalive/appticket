@@ -10,6 +10,14 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
 - A new message from a known requester opens a new ticket, unless it is automatic (see below).
 - A message from an unidentified sender waits in the inbox, where an agent opens a ticket for it,
   attaches it to an existing ticket or discards it.
+- The inbox is read in pages, the oldest message first, and can be narrowed to a sender: a whole address or a
+  whole mail domain, in any case. A subdomain is another domain. Its count stays that of all that wait.
+- All the messages of an address, not of a domain, are discarded at once by who sorts the inbox, once they have
+  seen how many there are and confirmed it. Those that were there when the number was shown are, of the ones the
+  agent sees, each as if discarded by hand. One that came after stays, one sorted meanwhile is left as it is, and
+  so is one that changed meanwhile, as when a passage is removed from it; the answer says how many were
+  discarded. There is no list of blocked senders and no filter for unwanted mail: that is the mail server's work,
+  and a sender can be forged.
 - Of an e-mail the help desk keeps what it shows and uses: the sender, the subject, the text and the
   identifiers that tell which messages it answers. The original, with its attachments, its HTML and its
   other headers, is only in the mailbox, which the core changes nothing of. Originals stored before an
@@ -1376,8 +1384,8 @@ Decided in [ADR 0019](adr/0019-a-customer-has-an-sla-and-its-timer-starts-again-
   does not know the installation's country or time zone.
 - The inbox's count in the bar of every page shows, by its colour and an icon, that a message is near
   the limit or past it, and for who sorts the inbox the box that counts it on the bench says how many
-  are past and how many near. Both are of the messages the inbox lists to the agent, by the same
-  reading as there. Past weighs more than near: one message past the limit gives the count its colour.
+  are past and how many near. Both are of all the messages the inbox lists to the agent, on whatever page,
+  by the same reading as there. Past weighs more than near: one message past the limit gives the count its colour.
 - The core keeps when each message left the inbox and how, by hand or by accepting a proposal: a
   ticket opened from it, attached to a ticket, or discarded. With it the core keeps by when the
   message should have been sorted, by the limit, the default SLA and the settings there were then,
@@ -1511,7 +1519,7 @@ Decided in [ADR 0021](adr/0021-figures-per-agent-are-off-until-the-help-desk-tur
   deadline past its due instant and not ended does: in whatever period today is in, and never in the
   period it is compared with, also for a period that starts after today. Where it stands
   is judged as in the inbox, by the limit and the default SLA there are when the figures are read, and
-  every one counts, also beyond the 200 the inbox lists at a time. One still within the limit counts
+  every one counts, on whatever page of the inbox. One still within the limit counts
   nowhere, and none does while there is no limit or it cannot be counted. Once sorted it counts only
   on the day it was sorted. The page says how many of the late ones still wait.
 - The period before counts only messages sorted: how many were waiting past the limit as it ended is not

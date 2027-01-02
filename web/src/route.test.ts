@@ -1,9 +1,9 @@
 // The addresses of the pages with tabs, a customer's, the administration and the statistics: which
-// tab an address opens, and the address of each tab; and the period and the filters that the address of
+// tab an address opens, and the address of each tab; the sender the inbox's address keeps; and the period and the filters that the address of
 // the statistics, and that of the activity record, keeps. Which tabs the last two have is in adminTabs.test.ts and statisticsTabs.test.ts.
 import { describe, expect, it } from 'vitest'
 import {
-  accountHref, accountShortcutsHref, adminHref, customerHref, customerTabs, defaultFilters, defaultStatisticsFilters, leadsElsewhere, newSlaHref, newTicketHref, noSecurityRecordFilters, onlyOfTickets, parseRoute, securityRecordHref, securityRecordQuery, slaHref, statisticsHref, statisticsQuery, ticketQuery, ticketsHref,
+  accountHref, accountShortcutsHref, adminHref, customerHref, customerTabs, defaultFilters, defaultStatisticsFilters, inboxOfHref, isAddress, leadsElsewhere, newSlaHref, newTicketHref, noSecurityRecordFilters, onlyOfTickets, parseRoute, securityRecordHref, securityRecordQuery, slaHref, statisticsHref, statisticsQuery, ticketQuery, ticketsHref,
   type StatisticsFilters, type TicketFilters,
 } from './route'
 
@@ -238,6 +238,22 @@ describe('the filters that only a ticket answers to', () => {
   })
 })
 
+describe('the address of the inbox', () => {
+  it.each([
+    ['all of it', '', '#/inbox'],
+    ['the messages of an address', 'ada+it@example.com', '#/inbox?sender=ada%2Bit%40example.com'],
+    ['an address with odd characters', '"front & desk=1"@example.com', '#/inbox?sender=%22front%20%26%20desk%3D1%22%40example.com'],
+    ['the messages of a domain', '@example.com', '#/inbox?sender=%40example.com'],
+  ])('%s', (_, sender, href) => {
+    expect(inboxOfHref(sender)).toBe(href)
+    expect(parseRoute(href)).toEqual({ view: 'inbox', sender })
+  })
+
+  it.each([
+    ['ada@example.com', true], ['"a@b"@example.com', true], ['@example.com', false], ['example.com', false], ['(unreadable)', false],
+  ])('%s is an address: %s', (sender, expected) => expect(isAddress(sender)).toBe(expected))
+})
+
 describe('a change of place', () => {
   it.each([
     ['a ticket opened from the queue', '#/tickets?assignee=me', '#/tickets/12'],
@@ -254,6 +270,7 @@ describe('a change of place', () => {
   it.each([
     ['another filter of the queue', '#/tickets', '#/tickets?assignee=me'],
     ['another filter of the assets', '#/assets', '#/assets?q=srv'],
+    ['a search in the inbox', '#/inbox', '#/inbox?sender=example.com'],
     ['another filter of the statistics', '#/statistics/sla', '#/statistics/sla?period=week'],
     ['another filter of the activity record', '#/admin/security-record', '#/admin/security-record?by=core'],
     ['the panel of a new ticket, which opens over the page', '#/tickets/12', '#/tickets/new'],

@@ -8,7 +8,15 @@ those that need an agent to decide:
 - automatic ones, such as an out-of-office reply, that answer no ticket or a closed one;
 - from a requester who has departed, or from an offboarded customer, answers included.
 
-The oldest comes first. **Show the whole message** opens the text.
+The oldest comes first. **Show the whole message** opens the text, and **Show more**, at the end, goes on with the
+next messages. The number under the title is of all that wait.
+
+## Finding the messages of a sender
+
+Write in the search field a whole address, such as `ada@example.com`, or a whole domain, such as `example.com`, and
+press **Search**: the inbox shows only those messages. A domain does not include its subdomains. The address on a
+message does the same with one press. The page's address keeps the search, so that you can reload the page, go back or
+send the link to a colleague. **Show all** ends it.
 
 ## Sorting a message
 
@@ -30,6 +38,20 @@ that one, and each of the two shows the other.
 
 With the Assistant, a message can carry a proposal: a ticket for a customer, a ticket to attach it
 to, or to discard it. Nothing happens until an agent presses **Accept**.
+
+### Discarding all from one sender
+
+When the inbox shows the messages of one address, **Discard all from this sender** discards them together, those on
+the pages not shown yet too. It says first how many they are, and asks to confirm.
+
+- It discards the messages that were there when it said the number. One that comes after stays in the inbox.
+- It discards only messages that you see in the inbox. One that somebody else sorts meanwhile is left as it is,
+  and at the end the page says how many were discarded.
+- Each is discarded as with **Discard**, and cannot be brought back. If it stops halfway, press the button again: it goes
+  on with those left.
+
+The next messages from that sender come to the inbox as before. To refuse a sender's mail altogether, use the filters
+of your mail server.
 
 ## The time limit
 

@@ -15,6 +15,7 @@
   "error.unencryptedNotAcknowledged": "Without encryption the entries can be read on the way: confirm that you know it.",
   "error.passageRemoved": "A passage was removed from this ticket after you began to write. Check that your text does not have it before you send it.",
   "error.passageChanged": "The text or the conversation changed meanwhile, so nothing was removed. Close this panel and select the passage again.",
+  "error.senderNotWhole": "Search by a whole address, such as ada@example.com, or by a whole domain, such as example.com.",
   "error.alreadyAnonymised": "Nothing was changed: it was anonymised already, or anonymising it has begun already.",
   "error.anonymisingChanged": "Nothing was anonymised: the data it concerns has changed meanwhile. Read it again, and confirm again.",
   "error.ticketNotWaiting": "The ticket is no longer waiting, so its waiting reason was not changed.",
@@ -2019,7 +2020,28 @@
     "one": "{count} message waiting.",
     "other": "{count} messages waiting, the oldest first."
   },
-  "inbox.countOldest": "The {limit} oldest messages waiting.",
+  "inbox.search": "Search the inbox",
+  "inbox.searchLabel": "Sender: a whole address or a whole domain",
+  "inbox.searchSubmit": "Search",
+  "inbox.showAll": "Show all",
+  "inbox.onlyFrom": "Show only the messages from {address}",
+  "inbox.onlyOf": "Only the messages from {sender}.",
+  "inbox.noneFrom": "No message from {sender} is waiting.",
+  "inbox.more": "Show more",
+  "inbox.discardAll": "Discard all from this sender",
+  "inbox.discardingAll": "Discarding the messages…",
+  "inbox.confirmDiscardAll": {
+    "one": "Discard the {count} message from {sender} that is waiting now? It will not become part of any ticket and cannot be brought back. Messages that come from now on stay in the inbox.",
+    "other": "Discard the {count} messages from {sender} that are waiting now? They will not become part of any ticket and cannot be brought back. Messages that come from now on stay in the inbox."
+  },
+  "inbox.allDiscarded": {
+    "one": "{count} message from {sender} discarded.",
+    "other": "{count} messages from {sender} discarded."
+  },
+  "inbox.allDiscardedBut": {
+    "one": "{count} was sorted by someone else, or changed, meanwhile.",
+    "other": "{count} were sorted by someone else, or changed, meanwhile."
+  },
   "inbox.limit.left": "{time} left",
   "inbox.limit.leftUnderMinute": "Less than 1 min left",
   "inbox.limit.near": "Only {time} left",

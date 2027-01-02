@@ -622,7 +622,9 @@ span.state.closed::before { border-color: var(--muted); border-radius: 1px; back
    end, where it is set. */
 .inbox-limit-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.9rem; padding: 0.6rem 0.9rem; border: 1px solid var(--line); border-radius: var(--radius-box); background: var(--sunk); }
 .inbox-limit-line p { margin: 0; overflow-wrap: anywhere; }
-.inbox-limit-line a { margin-left: auto; font-weight: 600; }
+.inbox-limit-line :is(a, button) { margin-left: auto; font-weight: 600; }
+.inbox-limit-line > .error { flex-basis: 100%; }
+.inbox-more { margin: 0; justify-self: center; }
 /* A tag's icon beside its words. */
 .standing svg { margin-right: 0.35em; vertical-align: -0.15em; }
 .inbox { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; }

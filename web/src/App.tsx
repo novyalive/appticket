@@ -489,7 +489,7 @@ function Desk({ agent, onAgent, onSignedOut, onLeft, onDeadlines }: {
               {/* The Inbox page says it of its own messages. */}
               {inbox.error !== null && route.view !== 'inbox' && <p className="error" role="alert">{t('error.loadFailed')}</p>}
               {route.view === 'inbox' ? (
-                <Inbox onChanged={changed} onSignedOut={onSignedOut} />
+                <Inbox sender={route.sender} waiting={inbox.data?.waiting ?? null} onChanged={changed} onSignedOut={onSignedOut} />
               ) : route.view === 'customers' ? (
                 <Customers onSignedOut={onSignedOut} />
               ) : route.view === 'import' ? (
