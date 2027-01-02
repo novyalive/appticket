@@ -34,7 +34,7 @@ the one before may not run on the database they leave: going back then means res
   them, so switch it on after the upgrade, and mind that going back to them needs it off.
 
 - **Give the installation a key.** The core now has an [installation's
-  key](deploy.md#the-installations-key), which the secrets of agents' authenticator apps will be encrypted
+  key](deploy.md#the-installations-key), which the secrets of agents' authenticator apps are encrypted
   with. Who has something to do:
   - **With the chart, through a tool that renders it without reading the cluster,** such as Argo CD: before the
     upgrade, create the Secret with the key and name it in `core.installationKey.existingSecret`
@@ -48,7 +48,7 @@ the one before may not run on the database they leave: going back then means res
   - **With a deployment of your own:** give the core `HD_INSTALLATION_KEY` or `HD_INSTALLATION_KEY_FILE`.
 
   Without a key the core starts and everything works as before. Its log and Administration say that the key is
-  missing. It will be needed for agents' authenticator apps.
+  missing. Agents need it to set up two-step sign-in.
 
 ### What the upgrade does
 
@@ -112,6 +112,13 @@ the one before may not run on the database they leave: going back then means res
   anything else ([the guide](guide/README.md#your-first-sign-in)). It holds for the passwords set from now on:
   those there already count as chosen by their agents, and the upgrade asks nobody for a new one. Agents who
   sign in through the identity provider are asked for nothing.
+- **Agents can set up two-step sign-in,** in **Your account**: each sign-in with their password then asks for a code
+  of an authenticator app, or a recovery code ([the guide](guide/two-step-sign-in.md)). The upgrade turns it on for
+  nobody, and nobody has to. It needs the [installation's key](deploy.md#the-installations-key). Nothing turns it off
+  or gives new recovery codes yet, so each agent keeps the ten they get.
+- **A script that signs in with an agent's e-mail and password** (`POST /api/session`) gets a step to do in place of a
+  session, `give_code`, once that agent has set it up: give the code with `POST /api/session/under-way/code`, or use
+  an agent who has not set it up. The step comes before `choose_password`.
 - **A browser an agent signs in with has its own count of failed sign-ins,** for 90 days from the last sign-in
   there with a password: wrong passwords typed elsewhere with their e-mail address no longer hold them back in
   it ([the guide](guide/README.md#when-a-password-is-wrong)). It begins with the first sign-in after the

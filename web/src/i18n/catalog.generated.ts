@@ -35,6 +35,11 @@ export interface Messages {
   "error.passwordHasHelpDeskName": { plural: false; placeholders: never; tags: never }
   "error.passwordEasilyGuessed": { plural: false; placeholders: never; tags: never }
   "error.passwordSameAsGiven": { plural: false; placeholders: never; tags: never }
+  "error.twoStepAlreadyOn": { plural: false; placeholders: never; tags: never }
+  "error.installationKeyNotWorking": { plural: false; placeholders: never; tags: never }
+  "error.appSetupEnded": { plural: false; placeholders: never; tags: never }
+  "error.wrongCode": { plural: false; placeholders: never; tags: never }
+  "error.appCodesNotChecked": { plural: false; placeholders: never; tags: never }
   "error.slaNameMissing": { plural: false; placeholders: never; tags: never }
   "error.slaNameTooLong": { plural: false; placeholders: never; tags: never }
   "error.slaNameNotOnOneLine": { plural: false; placeholders: never; tags: never }
@@ -82,6 +87,19 @@ export interface Messages {
   "signIn.ended.maximum": { plural: false; placeholders: never; tags: never }
   "signIn.startsAgain.left": { plural: false; placeholders: never; tags: never }
   "signIn.startsAgain.ended": { plural: false; placeholders: never; tags: never }
+  "signIn.startsAgain.endedChoosing": { plural: false; placeholders: never; tags: never }
+  "signIn.code.title": { plural: false; placeholders: never; tags: never }
+  "signIn.code.what": { plural: false; placeholders: never; tags: never }
+  "signIn.code.app": { plural: false; placeholders: never; tags: never }
+  "signIn.code.recoveryWhat": { plural: false; placeholders: never; tags: never }
+  "signIn.code.recovery": { plural: false; placeholders: never; tags: never }
+  "signIn.code.useRecovery": { plural: false; placeholders: never; tags: never }
+  "signIn.code.useApp": { plural: false; placeholders: never; tags: never }
+  "signIn.code.wrongRecovery": { plural: false; placeholders: never; tags: never }
+  "signIn.code.usedTitle": { plural: false; placeholders: never; tags: never }
+  "signIn.code.left": { plural: true; placeholders: "count"; tags: never }
+  "signIn.code.noneLeft": { plural: false; placeholders: never; tags: never }
+  "signIn.code.goOn": { plural: false; placeholders: never; tags: never }
   "signIn.choose.title": { plural: false; placeholders: never; tags: never }
   "signIn.choose.why": { plural: false; placeholders: never; tags: never }
   "signIn.choose.tooManyTries": { plural: true; placeholders: "count"; tags: never }
@@ -1869,6 +1887,37 @@ export interface Messages {
   "account.changed": { plural: false; placeholders: never; tags: never }
   "account.submit": { plural: false; placeholders: never; tags: never }
   "account.noLocalPassword": { plural: false; placeholders: never; tags: never }
+  "twoStep.title": { plural: false; placeholders: never; tags: never }
+  "twoStep.off": { plural: false; placeholders: never; tags: never }
+  "twoStep.on": { plural: false; placeholders: never; tags: never }
+  "twoStep.left": { plural: true; placeholders: "count"; tags: never }
+  "twoStep.noneLeft": { plural: false; placeholders: never; tags: never }
+  "twoStep.keyNotWorkingOn": { plural: false; placeholders: never; tags: never }
+  "twoStep.keyNotWorkingOff": { plural: false; placeholders: never; tags: never }
+  "twoStep.setUp": { plural: false; placeholders: never; tags: never }
+  "twoStep.cancel": { plural: false; placeholders: never; tags: never }
+  "twoStep.goOn": { plural: false; placeholders: never; tags: never }
+  "twoStep.app.title": { plural: false; placeholders: never; tags: never }
+  "twoStep.app.scan": { plural: false; placeholders: never; tags: never }
+  "twoStep.app.qrCode": { plural: false; placeholders: never; tags: never }
+  "twoStep.app.byHand": { plural: false; placeholders: never; tags: never }
+  "twoStep.app.byHandKind": { plural: false; placeholders: never; tags: never }
+  "twoStep.app.code": { plural: false; placeholders: never; tags: never }
+  "twoStep.app.proves": { plural: false; placeholders: never; tags: never }
+  "twoStep.codes.title": { plural: false; placeholders: never; tags: never }
+  "twoStep.codes.what": { plural: false; placeholders: never; tags: never }
+  "twoStep.codes.of": { plural: false; placeholders: "email"; tags: never }
+  "twoStep.codes.each": { plural: false; placeholders: never; tags: never }
+  "twoStep.codes.copy": { plural: false; placeholders: never; tags: never }
+  "twoStep.codes.print": { plural: false; placeholders: never; tags: never }
+  "twoStep.codes.save": { plural: false; placeholders: never; tags: never }
+  "twoStep.codes.copied": { plural: false; placeholders: never; tags: never }
+  "twoStep.codes.notCopied": { plural: false; placeholders: never; tags: never }
+  "twoStep.codes.once": { plural: false; placeholders: never; tags: never }
+  "twoStep.codes.kept": { plural: false; placeholders: never; tags: never }
+  "twoStep.codes.otherSessions": { plural: false; placeholders: never; tags: never }
+  "twoStep.turnOn": { plural: false; placeholders: never; tags: never }
+  "twoStep.turnedOn": { plural: false; placeholders: never; tags: never }
   "account.singleKeys": { plural: false; placeholders: never; tags: never }
   "account.singleKeys.on": { plural: false; placeholders: never; tags: never }
   "account.singleKeys.off": { plural: false; placeholders: never; tags: never }
@@ -1958,6 +2007,9 @@ export interface Messages {
   "securityRecord.kind.agent.password_changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.password_reset": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.password_removed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.two_step_set_up": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.sign_in_code_failed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.agent.recovery_code_used": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.identity_linked": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.identity_unlinked": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.agent.deactivated": { plural: false; placeholders: never; tags: never }

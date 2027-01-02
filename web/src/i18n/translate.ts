@@ -47,6 +47,12 @@ const refusals: Partial<Record<NonNullable<Refused['code']>, Key>> = {
   password_has_help_desk_name: 'error.passwordHasHelpDeskName',
   password_easily_guessed: 'error.passwordEasilyGuessed',
   password_same_as_given: 'error.passwordSameAsGiven',
+  // Two-step sign-in, as an agent sets it up and as they sign in with it.
+  two_step_already_on: 'error.twoStepAlreadyOn',
+  installation_key_not_working: 'error.installationKeyNotWorking',
+  app_setup_ended: 'error.appSetupEnded',
+  wrong_code: 'error.wrongCode',
+  app_codes_not_checked: 'error.appCodesNotChecked',
   // An SLA as it is made, renamed and edited.
   sla_name_missing: 'error.slaNameMissing',
   sla_name_too_long: 'error.slaNameTooLong',

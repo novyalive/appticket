@@ -87,10 +87,20 @@ _Avoid_: SSO, IdP, directory, authentication server
 
 **Sign-in under way**:
 A sign-in of an agent whose password was right and who has something left to do before their session
-opens, such as choosing a password of their own in place of one given by someone else; it serves only
-for that. Not a sign-in through the identity provider that the browser has begun and has not come back
+opens, such as giving the code of two-step sign-in or choosing a password of their own in place of one
+given by someone else; it serves only for that. Not a sign-in through the identity provider that the browser has begun and has not come back
 from.
 _Avoid_: Partial session, pending login, half sign-in
+
+**Two-step sign-in**:
+What an agent can turn on for themselves, so that each sign-in with their password also asks for a code: one
+that an authenticator app shows, or a recovery code.
+_Avoid_: Two-factor authentication, 2FA, MFA, OTP
+
+**Recovery code**:
+One of the ten codes an agent is given as they set up two-step sign-in, each of which takes the place of the
+app's code once.
+_Avoid_: Backup code, emergency code, scratch code
 
 **Known browser**:
 A browser where an agent has signed in with a password within the last 90 days, until that password changes

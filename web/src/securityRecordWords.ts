@@ -24,6 +24,8 @@ export const kindWords = (t: T, { kind }: Pick<SecurityRecordEntry, 'kind'>): st
 const subjects = {
   'agent.signed_in': 'signIns',
   'agent.sign_in_failed': 'signIns',
+  'agent.sign_in_code_failed': 'signIns',
+  'agent.recovery_code_used': 'signIns',
   'agent.sign_in_refused': 'signIns',
   'agent.signed_out': 'signIns',
   'agent.added': 'agents',
@@ -33,6 +35,7 @@ const subjects = {
   'agent.password_changed': 'agents',
   'agent.password_reset': 'agents',
   'agent.password_removed': 'agents',
+  'agent.two_step_set_up': 'agents',
   'agent.identity_linked': 'agents',
   'agent.identity_unlinked': 'agents',
   'agent.deactivated': 'agents',
@@ -171,6 +174,7 @@ export const kindNamed = (written: string): Kind | '' =>
 
 /** The values that an entry of a change holds, by the names the core gives them. */
 interface Values {
+  recovery_codes_left?: number
   name?: string
   email?: string
   role_name?: string
@@ -320,6 +324,8 @@ function changeWords(t: T, { kind, by_whom, before, after, customers }: Detailed
     lines.push(t(now.has_local_password ? 'securityRecord.method.password' : 'securityRecord.withoutPassword'))
   } else if (kind === 'agent.password_reset' && !old.has_local_password) {
     lines.push(t('securityRecord.firstPassword'))
+  } else if (kind === 'agent.recovery_code_used' && now.recovery_codes_left !== undefined) {
+    lines.push(t('twoStep.left', { count: now.recovery_codes_left }))
   }
 
   if (old.identity_providers && now.identity_providers) {

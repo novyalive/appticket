@@ -29,7 +29,7 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// A browser as far as the cookies go: it keeps those it is set, forgets those it is told to, and sends
 /// each to the path it is for. It comes from another address every time, so that only the account's limit
 /// holds it back.
-struct Browser {
+pub(super) struct Browser {
     state: AppState,
     /// The value and the path of each, by name.
     cookies: RefCell<BTreeMap<String, (String, String)>>,
@@ -41,13 +41,13 @@ thread_local! {
 }
 
 /// An address that nothing else of this test comes from.
-fn another_address() -> String {
+pub(super) fn another_address() -> String {
     let n = ADDRESSES.replace(ADDRESSES.get() + 1);
     format!("2001:db8:0:{n:x}::1")
 }
 
 impl Browser {
-    fn new(state: &AppState) -> Browser {
+    pub(super) fn new(state: &AppState) -> Browser {
         Browser {
             state: state.clone(),
             cookies: RefCell::default(),
@@ -55,13 +55,13 @@ impl Browser {
     }
 
     /// One where the agent with `email` has signed in with `password`.
-    async fn known(state: &AppState, email: &str, password: &str) -> Browser {
+    pub(super) async fn known(state: &AppState, email: &str, password: &str) -> Browser {
         let browser = Browser::new(state);
         browser.signs_in(email, password).await;
         browser
     }
 
-    async fn sends(
+    pub(super) async fn sends(
         &self,
         from: &str,
         method: &str,
@@ -106,13 +106,13 @@ impl Browser {
     }
 
     /// What signing in answers.
-    async fn tries(&self, email: &str, password: &str) -> StatusCode {
+    pub(super) async fn tries(&self, email: &str, password: &str) -> StatusCode {
         let body = json!({"email": email, "password": password});
         let from = another_address();
         self.sends(&from, "POST", "/api/session", body).await.0
     }
 
-    async fn signs_in(&self, email: &str, password: &str) {
+    pub(super) async fn signs_in(&self, email: &str, password: &str) {
         assert_eq!(self.tries(email, password).await, StatusCode::NO_CONTENT);
     }
 
@@ -135,7 +135,7 @@ impl Browser {
     }
 
     /// The right password makes no difference to a refusal, so a wrong one shows it as well.
-    async fn is_refused(&self, email: &str) {
+    pub(super) async fn is_refused(&self, email: &str) {
         let status = self.tries(email, "a guess").await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     }

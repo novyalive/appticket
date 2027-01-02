@@ -256,18 +256,35 @@ export async function currentAgent(ownRefresh: OwnRefresh = false): Promise<Agen
  * `tooManyFailures` when too many sign-ins failed and attempts are refused for a while,
  * `localSignInOff` when local sign-in has been switched off.
  */
-export async function signIn(email: string, password: string): Promise<'signedIn' | Schemas['SignInStep'] | 'wrong' | 'tooManyFailures' | 'localSignInOff'> {
+export async function signIn(email: string, password: string): Promise<SignInOutcome | 'wrong' | 'tooManyFailures' | 'localSignInOff'> {
   try {
-    const response = await call('POST', '/api/session', { email, password })
-    if (response.status !== 200) return 'signedIn'
-    const underWay = (await response.json()) as Schemas['SignInUnderWay']
-    return underWay.next_step
+    return await signInOutcome(await call('POST', '/api/session', { email, password }))
   } catch (error) {
     if (error instanceof Unauthorized) return 'wrong'
     if (error instanceof Refused && error.status === 429) return 'tooManyFailures'
     if (error instanceof Refused && error.code === 'local_sign_in_off') return 'localSignInOff'
     throw error
   }
+}
+
+/** What a password or a step of the sign-in came to: a session, or the step that is next. */
+export type SignInStep = Schemas['SignInStep']
+export type SignInOutcome = 'signedIn' | SignInStep
+
+async function signInOutcome(response: Response): Promise<SignInOutcome> {
+  if (response.status !== 200) return 'signedIn'
+  return ((await response.json()) as Schemas['SignInUnderWay']).next_step
+}
+
+/**
+ * Gives a code of the agent's authenticator app, or a recovery code, the step `give_code` of a sign-in under
+ * way. Refused (403, `wrong_code`), which counts as a failed sign-in; (409, `app_codes_not_checked`) while the
+ * core has not the key that the app's codes are checked with; and (429, with `retryAfter`) after too many
+ * wrong ones; `Unauthorized` when the sign-in is no longer under way.
+ */
+export async function giveCode(code: string): Promise<SignInOutcome> {
+  const request: Schemas['GivenCode'] = { code }
+  return signInOutcome(await call('POST', '/api/session/under-way/code', request))
 }
 
 /**
@@ -283,6 +300,32 @@ export async function choosePassword(newPassword: string): Promise<void> {
 /** Ends a sign-in under way, and no session: also not one opened meanwhile in another tab. */
 export async function leaveSignIn(): Promise<void> {
   await call('DELETE', '/api/session/under-way')
+}
+
+export type TwoStepSignIn = Schemas['TwoStepSignIn']
+export type TwoStepSetup = Schemas['TwoStepSetup']
+
+/** How the signed-in agent's two-step sign-in is. */
+export function ownTwoStepSignIn(): Promise<TwoStepSignIn> {
+  return json('GET', '/api/session/two-step-sign-in')
+}
+
+/** Begins to set it up: the app's key is in the answer, this once. A wrong password is refused as by `changeOwnPassword`. */
+export function beginTwoStepSetup(currentPassword: string): Promise<TwoStepSetup> {
+  const request: Schemas['BeginTwoStepSetup'] = { current_password: currentPassword }
+  return json('POST', '/api/session/two-step-sign-in/setup', request)
+}
+
+/** Proves the app with a code it shows: the recovery codes are in the answer, this once. Nothing is on yet. */
+export async function proveApp(setup: string, code: string): Promise<string[]> {
+  const request: Schemas['AppCode'] = { code }
+  const answer = await json<Schemas['RecoveryCodes']>('POST', `/api/session/two-step-sign-in/setup/${setup}/code`, request)
+  return answer.recovery_codes
+}
+
+/** Turns it on, now that the agent has the recovery codes; their other sessions end. */
+export async function confirmTwoStepSetup(setup: string): Promise<void> {
+  await call('POST', `/api/session/two-step-sign-in/setup/${setup}/confirmation`)
 }
 
 /** How agents can sign in: asked before anyone is signed in. */

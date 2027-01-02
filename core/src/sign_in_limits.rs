@@ -62,6 +62,8 @@ pub struct Attempt {
 pub enum Checked<T> {
     /// The password is wrong, or the account unknown: a failure.
     Wrong,
+    /// The password was right, and the code given after it is wrong: a failure as well.
+    WrongCode,
     /// The password is right, but the sign-in has steps left: no failure, and nothing that clears those
     /// there, which the last step does ([`SignInLimits::clear_failures_in_unknown_browsers`]).
     StepsLeft(T),
@@ -127,8 +129,8 @@ impl SignInLimits {
         }
     }
 
-    /// Runs `check`, the password check of `attempt`, and counts what became of it, which it returns:
-    /// `None` when it is [`Checked::Wrong`]. A failure has its entry in the
+    /// Runs `check`, which checks the password or the code of `attempt`, and counts what became of it, which it
+    /// returns: `None` when it is wrong. A failure has its entry in the
     /// security record, by `recording`; when it cannot be written, it is not answered as such, and
     /// nobody is signed in. A request carries this to its end even when nobody waits for the answer.
     pub async fn conclude<T>(
@@ -151,32 +153,30 @@ impl SignInLimits {
                 return Err(error);
             }
         };
-        match checked {
+        let failed = match checked {
             Checked::Completed(value) => {
                 if let Err(error) = clear(db, &account, Some(attempt)).await {
                     // The agent is signed in or their password changed, which an error would not tell them,
                     // nor give their browser its new mark. The failures stay counted.
                     tracing::warn!(%error, "clearing the failed sign-ins of an account");
                 }
-                Ok(Some(value))
+                return Ok(Some(value));
             }
             Checked::StepsLeft(value) => {
                 withdraw(db, attempt).await?;
-                Ok(Some(value))
+                return Ok(Some(value));
             }
-            Checked::Wrong => {
-                // The same statements whether or not an agent has the account, and none that waits
-                // for a change of the agent, so that how long the answer takes tells nothing. The
-                // failure stays counted if they fail.
-                let mut db = db.acquire().await?;
-                let account = concerned(&mut db, recording, &account.account).await?;
-                let what = What::SignInFailed(SignInMethod::Password);
-                security_record::write(&mut *db, recording, what, &account)
-                    .await?
-                    .log();
-                Ok(None)
-            }
-        }
+            Checked::Wrong => What::SignInFailed(SignInMethod::Password),
+            Checked::WrongCode => What::SignInCodeFailed,
+        };
+        // The same statements whether or not an agent has the account, and none that waits for a change of the
+        // agent, so that how long the answer takes tells nothing. The failure stays counted if they fail.
+        let mut db = db.acquire().await?;
+        let account = concerned(&mut db, recording, &account.account).await?;
+        security_record::write(&mut *db, recording, failed, &account)
+            .await?
+            .log();
+        Ok(None)
     }
 
     /// Clears the failed sign-ins of `account` in the browsers not known to its agent, and no others, as the

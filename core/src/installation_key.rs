@@ -107,7 +107,6 @@ pub struct SecretOf {
 
 impl SecretOf {
     /// What the codes of the agent's authenticator app are checked with.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no agent sets up an app yet"))]
     pub fn agents_app(agent: Uuid) -> SecretOf {
         SecretOf {
             kind: "agent app",
@@ -204,7 +203,7 @@ impl InstallationKey {
         security_record::log(entry);
         let state = self.state(db).await?;
         match (state, state.trouble()) {
-            // Nothing is encrypted yet, and everything works as it did without a key.
+            // Nothing is encrypted, and everything but what would be works without a key.
             (State::NeverGiven, Some(trouble)) => tracing::warn!("{trouble}"),
             (_, Some(trouble)) => tracing::error!("{trouble}"),
             (_, None) => {}
@@ -238,10 +237,6 @@ impl InstallationKey {
 
     /// Encrypts `secret`, which is `of` someone, to be stored in `tx`: refused, with what to do, without the
     /// key in use, which stays so until `tx` ends. It is the last thing `tx` locks.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no secret is kept encrypted yet")
-    )]
     pub async fn encrypt(
         &self,
         tx: &mut PgConnection,
@@ -258,10 +253,6 @@ impl InstallationKey {
     }
 
     /// Reads back what [`InstallationKey::encrypt`] made `of` the same.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no secret is kept encrypted yet")
-    )]
     pub fn decrypt(
         &self,
         of: SecretOf,

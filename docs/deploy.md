@@ -274,7 +274,8 @@ hd agent reactivate bo@example.com
 ```
 
 A password set here, with `hd agent add` or `hd agent set-password`, is replaced by the agent at their first
-sign-in with it, as is one given in Administration.
+sign-in with it, as is one given in Administration. An agent who has set up [two-step
+sign-in](guide/two-step-sign-in.md) is asked for its code with that password too: no command turns it off.
 
 The core always keeps one active agent with the Administrator role. If nobody who can still sign
 in has it, `hd agent set-role <e-mail> Administrator` gives it back; the command line is not
@@ -416,10 +417,11 @@ session (see below). No setting keeps a session longer, and there is no "remembe
 ### The installation's key
 
 The installation's key encrypts the secrets of agents' authenticator apps, which the core needs to check
-their codes. No agent sets up an app yet, so nothing is encrypted with it so far. The key comes with the
-deployment, in `HD_INSTALLATION_KEY` or in the file that `HD_INSTALLATION_KEY_FILE` names, and is never in
-the database. It is 64 hexadecimal digits, 32 random bytes; anything else keeps the core from starting, with
-a message that says what a key is and does not repeat what was given.
+the codes of their [two-step sign-in](guide/two-step-sign-in.md). Without it no agent sets up two-step sign-in, and
+those who have it sign in only with their recovery codes. The key comes with the deployment, in
+`HD_INSTALLATION_KEY` or in the file that `HD_INSTALLATION_KEY_FILE` names, and is never in the database. It is
+64 hexadecimal digits, 32 random bytes; anything else keeps the core from starting, with a message that says
+what a key is and does not repeat what was given.
 
 - On Kubernetes the chart makes it, unless it is given a Secret of your own
   ([The installation's key](kubernetes.md#the-installations-key) of that guide).
@@ -434,7 +436,7 @@ same one to every install that the database moves to.
 
 The core remembers which key it uses by a value in the database derived from it, from which the key
 cannot be found. It starts also without a key, or with another one, and everything that needs none goes
-on; it encrypts no secret of an app until the right key is there, and says what is wrong in its log, under **Mail and
+on; it encrypts no secret of an app and checks no code of one until the right key is there, and says what is wrong in its log, under **Mail and
 sign-in** in Administration, in the [activity record](guide/administration.md#of-operation) and with
 
 ```sh
@@ -457,7 +459,8 @@ kubectl -n helpdesk exec deploy/hd-core -- hd installation-key replace
 ```
 
 It works at once, without a restart, and leaves an entry in the activity record. The secrets encrypted
-with the lost key stay unreadable, and are to be made anew. Should the lost key turn up before that, the
+with the lost key stay unreadable: the agents who had two-step sign-in go on having it, with their recovery codes
+alone, and nothing gives them an app or codes again yet. So look well for the lost key first. Should the lost key turn up before that, the
 same command, with the core restarted with that key, puts it back.
 
 To give up a key that is not lost, see first that there is a copy of it for as long as a dump may need it,
@@ -863,7 +866,8 @@ the provider cannot be reached, or its settings were removed, while local sign-i
    kubectl -n helpdesk exec deploy/hd-core -- hd agent set-password agent@example.com   # generated and printed
    ```
 
-2. That agent signs in with the password, and chooses one of their own.
+2. That agent signs in with the password, and chooses one of their own. One who has [two-step
+   sign-in](guide/two-step-sign-in.md) needs the code of the app, or a recovery code, too: choose an agent who can.
 
 The core starts even with local sign-in off and no identity provider configured, so that `hd` can
 be run in its container; it then logs an error, and the sign-in page says that nobody can sign in

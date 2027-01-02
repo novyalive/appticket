@@ -27,6 +27,7 @@ export const groups = [
     label: 'Using the help desk',
     pages: [
       { file: 'docs/guide/README.md', slug: 'guide' },
+      { file: 'docs/guide/two-step-sign-in.md', slug: 'guide/two-step-sign-in' },
       { file: 'docs/guide/inbox.md', slug: 'guide/inbox' },
       { file: 'docs/guide/tickets.md', slug: 'guide/tickets' },
       { file: 'docs/guide/customers-and-assets.md', slug: 'guide/customers-and-assets' },

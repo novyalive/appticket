@@ -14,6 +14,7 @@ use super::security_record::{
     OFFICE, all_entries, go_away_while_it_waits, identity, refuse_entries, told,
 };
 use super::sign_in_under_way::at_the_first_sign_in;
+use super::two_step_sign_in::{asked_for_a_code, with_an_app_proved};
 use super::{Client, Logs, before_the_upgrade, role_with, with_identity_provider};
 use crate::actor::Actor;
 use crate::customer_access::CustomerAccess;
@@ -68,6 +69,13 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
     (
         "leaving a sign-in before its last step: nobody was signed in",
         &["DELETE /api/session/under-way"],
+    ),
+    (
+        "what comes before two-step sign-in is turned on: nothing asks for its codes yet",
+        &[
+            "POST /api/session/two-step-sign-in/setup",
+            "POST /api/session/two-step-sign-in/setup/{id}/code",
+        ],
     ),
     (
         "remote sessions, opened and ended: they have a record of their own, with who and when",
@@ -220,6 +228,7 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "GET /api/session",
             "GET /api/session/options",
             "GET /api/session/time-left",
+            "GET /api/session/two-step-sign-in",
             "GET /api/sla-settings",
             "GET /api/slas",
             "GET /api/statistics/agents",
@@ -344,6 +353,9 @@ pub(super) async fn access(db: &PgPool) -> Value {
              'customers', (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.agent_id, c.customer_id)
                            FROM agent_customers c),
              'sessions', (SELECT count(*) FROM agent_sessions),
+             'sign_in_methods', (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id)
+                                 FROM agent_sign_in_methods m),
+             'recovery_codes', (SELECT count(*) FROM agent_recovery_codes),
              'roles', (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM roles r),
              'addons', (SELECT jsonb_agg(to_jsonb(d) - 'token_last_used_at' ORDER BY d.id)
                         FROM addons d),
@@ -396,6 +408,8 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
         .await
         .unwrap();
     let (lena, first_sign_in) = at_the_first_sign_in(&api, "lena@northgate.test").await;
+    let (cleo, proved, confirmation, _) = with_an_app_proved(&api, "cleo@northgate.test").await;
+    let (dora, asked, recovery_code) = asked_for_a_code(&api, "dora@northgate.test").await;
     // Linked, she is not edited by hand.
     let bo = agent_named(&db, "bo@northgate.test", "Bo").await;
     let brightfield = testing::customer(&db, "Brightfield").await;
@@ -523,6 +537,24 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
                 "/api/session/under-way/password".to_owned(),
                 Some(json!({"new_password": "a green ladder over the river"})),
                 &["agent.password_changed", "agent.signed_in"],
+            )
+        }),
+        once(Change {
+            by: Some((&proved, cleo)),
+            ..change(
+                "POST /api/session/two-step-sign-in/setup/{id}/confirmation",
+                confirmation,
+                None,
+                &["agent.two_step_set_up"],
+            )
+        }),
+        once(Change {
+            by: Some((&asked, dora)),
+            ..change(
+                "POST /api/session/under-way/code",
+                "/api/session/under-way/code".to_owned(),
+                Some(json!({"code": recovery_code})),
+                &["agent.recovery_code_used", "agent.signed_in"],
             )
         }),
         once(change(

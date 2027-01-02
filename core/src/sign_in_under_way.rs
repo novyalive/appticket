@@ -3,17 +3,19 @@
 //! once nothing is, so that no other route knows of the steps.
 
 use serde::Serialize;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use time::{Duration, OffsetDateTime};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::agents;
 use crate::auth::{self, token_hash};
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, rule};
+use crate::installation_key::InstallationKey;
 use crate::known_browsers::{self, Marks};
 use crate::passwords::{Owner, Turn};
 use crate::security_record::{self, Recording, SignInMethod, Written};
+use crate::two_step_sign_in;
 
 /// Name of the cookie that carries the token of a sign-in under way.
 pub const COOKIE: &str = "hd_sign_in";
@@ -30,6 +32,8 @@ const MOST_TRIES: i32 = 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SignInStep {
+    /// To give a code of the authenticator app, or a recovery code.
+    GiveCode,
     /// To choose a password of one's own, in place of the one given by another agent or from the command
     /// line.
     ChoosePassword,
@@ -45,19 +49,21 @@ pub enum SignIn {
     UnderWay { token: String, step: SignInStep },
 }
 
-/// Goes on with the sign-in of `agent`, whom `tx` holds and whose password was right at `began_at`: opens
-/// the session, with its entry in the security record, and makes the browser, which has `marks`, a known one,
-/// or else opens a sign-in under way for the step that is next. The one place that opens a session after a
-/// password. Returns the entry too, to log once `tx` is committed.
+/// Goes on with the sign-in of `agent`, whom `tx` holds and whose password was right at `began_at`, and who has
+/// given a code of two-step sign-in since, or has not (`code_given`): opens the session, with its entry in the
+/// security record, and makes the browser, which has `marks`, a known one, or else opens a sign-in under way for
+/// the step that is next. The one place that opens a session after a password. Returns the entry too, to log
+/// once `tx` is committed.
 pub async fn go_on(
     tx: &mut PgConnection,
     recording: Recording<'_>,
     agent: Uuid,
     marks: &Marks,
     began_at: OffsetDateTime,
+    code_given: bool,
     now: OffsetDateTime,
 ) -> anyhow::Result<(SignIn, Option<Written>)> {
-    let Some(step) = next_step(&mut *tx, agent).await? else {
+    let Some(step) = next_step(&mut *tx, agent, code_given).await? else {
         let method = SignInMethod::Password;
         let (token, entry) =
             auth::open_session(&mut *tx, recording, agent, method, None, now).await?;
@@ -66,19 +72,29 @@ pub async fn go_on(
     };
     let token = crate::secret::random();
     sqlx::query(
-        "INSERT INTO agent_sign_ins_under_way (token_hash, agent_id, began_at) VALUES ($1, $2, $3)",
+        "INSERT INTO agent_sign_ins_under_way (token_hash, agent_id, began_at, code_given)
+         VALUES ($1, $2, $3, $4)",
     )
     .bind(token_hash(&token))
     .bind(agent)
     .bind(began_at)
+    .bind(code_given)
     .execute(tx)
     .await
     .map_err(crate::local_sign_in::refused_when_off)?;
     Ok((SignIn::UnderWay { token, step }, None))
 }
 
-/// The step that `agent`, whom the caller holds, has to do next.
-async fn next_step(db: &mut PgConnection, agent: Uuid) -> sqlx::Result<Option<SignInStep>> {
+/// The step that `agent`, whom the caller holds, has to do next. The code comes first: before it, whoever has
+/// only the password changes nothing.
+async fn next_step(
+    db: &mut PgConnection,
+    agent: Uuid,
+    code_given: bool,
+) -> sqlx::Result<Option<SignInStep>> {
+    if !code_given && two_step_sign_in::standing(&mut *db, agent).await?.on {
+        return Ok(Some(SignInStep::GiveCode));
+    }
     let to_replace: bool =
         sqlx::query_scalar("SELECT password_to_replace FROM agents WHERE id = $1")
             .bind(agent)
@@ -141,6 +157,111 @@ pub async fn count_try(db: &PgPool, token: &str, now: OffsetDateTime) -> sqlx::R
     })
 }
 
+/// The agent, with the e-mail address of their account, whose sign-in under way `token` opens, if it does.
+pub async fn whose(
+    db: &PgPool,
+    token: &str,
+    now: OffsetDateTime,
+) -> sqlx::Result<Option<(Uuid, String)>> {
+    sqlx::query_as(
+        "SELECT a.id, a.email FROM agent_sign_ins_under_way u JOIN agents a ON a.id = u.agent_id
+         WHERE u.token_hash = $1 AND u.began_at > $2",
+    )
+    .bind(token_hash(token))
+    .bind(now - LASTS)
+    .fetch_optional(db)
+    .await
+}
+
+/// A sign-in under way that a transaction holds, with its agent.
+struct Held {
+    began_at: OffsetDateTime,
+    code_given: bool,
+    password: Option<String>,
+}
+
+/// Holds the sign-in under way of `agent` that `token` opens, for its step `step`. Refused as ended when it is
+/// no longer under way, judged with the agent held, and as not its turn when another step is next.
+async fn hold(
+    tx: &mut PgConnection,
+    agent: Uuid,
+    token: &str,
+    step: SignInStep,
+    now: OffsetDateTime,
+) -> Result<Held> {
+    let password: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT password_hash FROM agents WHERE id = $1 AND deactivated_at IS NULL
+         FOR NO KEY UPDATE",
+    )
+    .bind(agent)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let password = password.ok_or(Error::SessionEnded)?;
+    // Before the sign-in under way, which the switch takes after the setting.
+    let local_sign_in: bool =
+        sqlx::query_scalar("SELECT local_sign_in FROM installation_settings FOR SHARE")
+            .fetch_one(&mut *tx)
+            .await?;
+    if !local_sign_in {
+        return Err(Error::SessionEnded);
+    }
+    let held: Option<(OffsetDateTime, bool)> = sqlx::query_as(
+        "SELECT began_at, code_given FROM agent_sign_ins_under_way
+         WHERE token_hash = $1 AND agent_id = $2 AND began_at > $3 FOR UPDATE",
+    )
+    .bind(token_hash(token))
+    .bind(agent)
+    .bind(now - LASTS)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (began_at, code_given) = held.ok_or(Error::SessionEnded)?;
+    match next_step(tx, agent, code_given).await? {
+        Some(next) if next == step => Ok(Held {
+            began_at,
+            code_given,
+            password,
+        }),
+        Some(SignInStep::GiveCode) => {
+            rule("the sign-in asks for a code of the authenticator app, or a recovery code, first")
+        }
+        Some(SignInStep::ChoosePassword) => {
+            rule("the code was given already: the sign-in asks for a password of your own")
+        }
+        None => Err(Error::SessionEnded),
+    }
+}
+
+/// Goes on with the sign-in under way of the agent `token` opens once `code`, of their authenticator app or a
+/// recovery code, is taken. `None` when it is not one to take, which leaves the sign-in as it is. Of two
+/// requests at once with the same code, or in the same sign-in, only one has it taken.
+pub async fn give_code(
+    db: &PgPool,
+    key: &InstallationKey,
+    recording: Recording<'_>,
+    token: &str,
+    marks: &Marks,
+    code: &str,
+    now: OffsetDateTime,
+) -> Result<Option<SignIn>> {
+    let (agent, _) = whose(db, token, now).await?.ok_or(Error::SessionEnded)?;
+    let mut tx = db.begin().await?;
+    let held = hold(&mut tx, agent, token, SignInStep::GiveCode, now).await?;
+    let taken = {
+        let by = &recording.by.as_agent(agent);
+        let recording = Recording { by, ..recording };
+        two_step_sign_in::take_code(&mut tx, recording, key, agent, code, now).await?
+    };
+    let Some(taken) = taken else {
+        return Ok(None);
+    };
+    end(&mut *tx, token).await?;
+    let (sign_in, signed_in) =
+        go_on(&mut tx, recording, agent, marks, held.began_at, true, now).await?;
+    tx.commit().await?;
+    security_record::log(taken.0.into_iter().chain(signed_in));
+    Ok(Some(sign_in))
+}
+
 /// What choosing a password came to.
 pub struct Chosen {
     pub sign_in: SignIn,
@@ -181,46 +302,27 @@ pub async fn choose_password(
     drop(turn);
 
     let mut tx = db.begin().await?;
-    let still_theirs = sqlx::query(
-        "SELECT 1 FROM agents
-         WHERE id = $1 AND password_hash = $2 AND password_to_replace AND deactivated_at IS NULL
-         FOR NO KEY UPDATE",
-    )
-    .bind(agent)
-    .bind(&given)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if still_theirs.is_none() {
+    let held = hold(&mut tx, agent, token, SignInStep::ChoosePassword, now).await?;
+    if held.password != given {
         return Err(Error::SessionEnded);
     }
-    // Before the sign-in under way, which the switch takes after the setting.
-    let local_sign_in: bool =
-        sqlx::query_scalar("SELECT local_sign_in FROM installation_settings FOR SHARE")
-            .fetch_one(&mut *tx)
-            .await?;
-    if !local_sign_in {
-        return Err(Error::SessionEnded);
-    }
-    let began_at: Option<OffsetDateTime> = sqlx::query_scalar(
-        "DELETE FROM agent_sign_ins_under_way
-         WHERE token_hash = $1 AND agent_id = $2 AND began_at > $3
-         RETURNING began_at",
-    )
-    .bind(token_hash(token))
-    .bind(agent)
-    .bind(now - LASTS)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(began_at) = began_at else {
-        return Err(Error::SessionEnded);
-    };
+    end(&mut *tx, token).await?;
     // The database ends the others under way with the password they began with (migration 0107).
     let changed = {
         let by = &recording.by.as_agent(agent);
         let recording = Recording { by, ..recording };
         agents::keep_chosen_password(&mut tx, recording, agent, &hash, None).await?
     };
-    let (sign_in, signed_in) = go_on(&mut tx, recording, agent, marks, began_at, now).await?;
+    let (sign_in, signed_in) = go_on(
+        &mut tx,
+        recording,
+        agent,
+        marks,
+        held.began_at,
+        held.code_given,
+        now,
+    )
+    .await?;
     tx.commit().await?;
     security_record::log(std::iter::once(changed).chain(signed_in));
     Ok(Chosen {
@@ -231,6 +333,10 @@ pub async fn choose_password(
 
 /// Ends the sign-in under way that `token` opens, when whoever began it leaves it.
 pub async fn leave(db: &PgPool, token: &str) -> sqlx::Result<()> {
+    end(db, token).await
+}
+
+async fn end(db: impl PgExecutor<'_>, token: &str) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM agent_sign_ins_under_way WHERE token_hash = $1")
         .bind(token_hash(token))
         .execute(db)
