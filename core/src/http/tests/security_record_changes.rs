@@ -175,6 +175,7 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
             "GET /api/admin/identity-provider",
             "GET /api/admin/installation-key",
             "GET /api/admin/mail",
+            "GET /api/admin/mail/new-ticket-limit",
             "GET /api/admin/permissions",
             "GET /api/admin/personal-data/discarded-messages/{days}",
             "GET /api/admin/personal-data/retention",
@@ -668,6 +669,12 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
             "/api/inbox-time-limit".to_owned(),
             Some(json!({"limit": {"amount": 4, "unit": "hours"}})),
             &["inbox_time_limit.changed"],
+        ),
+        change(
+            "PUT /api/admin/mail/new-ticket-limit",
+            "/api/admin/mail/new-ticket-limit".to_owned(),
+            Some(json!({"limit": 50})),
+            &["new_ticket_limit.changed"],
         ),
         once(change(
             "POST /api/slas",

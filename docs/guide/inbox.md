@@ -6,7 +6,8 @@ those that need an agent to decide:
 
 - from a sender nobody knows;
 - automatic ones, such as an out-of-office reply, that answer no ticket or a closed one;
-- from a requester who has departed, or from an offboarded customer, answers included.
+- from a requester who has departed, or from an offboarded customer, answers included;
+- [held back](#many-messages-from-one-address), as their address opened many tickets within the hour.
 
 The oldest comes first. **Show the whole message** opens the text, and **Show more**, at the end, goes on with the
 next messages. The number under the title is of all that wait and that you can see.
@@ -17,6 +18,24 @@ Write in the search field a whole address, such as `ada@example.com`, or a whole
 press **Search**: the inbox shows only those messages. A domain does not include its subdomains. The address on a
 message does the same with one press. The page's address keeps the search, so that you can reload the page, go back or
 send the link to a colleague. **Show all** ends it.
+
+## Many messages from one address
+
+A faulty device can write every minute. One address opens up to 20 new tickets by mail within an hour; its next
+messages that would open one wait here, marked **Many from this address**, and each says which customer it would have
+opened a ticket for. An hour after the first of those tickets, a new message opens one again.
+
+- The messages that wait do not become tickets later: sort them as any other, one by one, or [discard all those of the
+  sender](#discarding-all-from-one-sender). **Open a ticket** has the customer chosen already.
+- An answer to a ticket always reaches it, and one to a closed ticket opens a new one, however many come.
+- Only the tickets that e-mails open by themselves count: not those opened by hand, in the portal, by an add-on, or by
+  an agent from the inbox. Each address of a person counts apart.
+- Messages count when the help desk reads them. When it reads many at once, as after the mail server was out of
+  reach, more of them may wait here.
+- The sender gets no answer that says so. If people write from that address, sort their messages soon.
+
+An agent with the Administrator role sets the number, from 1 to 1000, in **Administration**, **Mail and sign-in**. It
+holds from the next message, and leaves those that wait where they are.
 
 ## Sorting a message
 
@@ -77,7 +96,8 @@ No limit is set until an agent who manages SLAs, with access to all customers, s
 An agent with a list of customers sees in the inbox only the messages of their customers' departed
 requesters, and those from an address or a domain of their customers once offboarded. They sort
 them towards their own customers and tickets, and nothing about the sender leads to another
-customer. The other messages wait for an agent with access to all customers.
+customer. They also see the messages held back in place of a ticket of one of their customers. The other
+messages wait for an agent with access to all customers.
 
 When nobody knows the sender, and the agent may register that address with none of the customers they
 open tickets for, the inbox offers neither to open a ticket nor to accept a proposal that opens one,

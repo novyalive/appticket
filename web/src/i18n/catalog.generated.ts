@@ -1812,6 +1812,15 @@ export interface Messages {
   "inboxLimit.saved": { plural: false; placeholders: never; tags: never }
   "inboxLimit.removed": { plural: false; placeholders: never; tags: never }
   "inboxLimit.whoChanges": { plural: false; placeholders: never; tags: never }
+  "newTicketLimit.title": { plural: false; placeholders: never; tags: never }
+  "newTicketLimit.loading": { plural: false; placeholders: never; tags: never }
+  "newTicketLimit.hint": { plural: false; placeholders: never; tags: never }
+  "newTicketLimit.field": { plural: false; placeholders: "number"; tags: never }
+  "newTicketLimit.set": { plural: false; placeholders: "number"; tags: never }
+  "newTicketLimit.number": { plural: false; placeholders: never; tags: never }
+  "newTicketLimit.save": { plural: false; placeholders: never; tags: never }
+  "newTicketLimit.saved": { plural: false; placeholders: never; tags: never }
+  "newTicketLimit.whoChanges": { plural: false; placeholders: never; tags: never }
   "inbox.messageNamed": { plural: false; placeholders: "sender" | "subject"; tags: never }
   "inbox.empty": { plural: false; placeholders: never; tags: "link" }
   "inbox.emptyHint": { plural: false; placeholders: never; tags: never }
@@ -1819,6 +1828,8 @@ export interface Messages {
   "inbox.readOnly": { plural: false; placeholders: never; tags: never }
   "inbox.noSubject": { plural: false; placeholders: never; tags: never }
   "inbox.automatic": { plural: false; placeholders: never; tags: never }
+  "inbox.manyFromAddress": { plural: false; placeholders: never; tags: never }
+  "inbox.heldBack": { plural: false; placeholders: "customer"; tags: never }
   "inbox.answersClosed": { plural: false; placeholders: "ticket"; tags: never }
   "inbox.showWhole": { plural: false; placeholders: never; tags: never }
   "inbox.showPreview": { plural: false; placeholders: never; tags: never }
@@ -2061,6 +2072,7 @@ export interface Messages {
   "securityRecord.kind.sla.retired": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.sla_settings.changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.inbox_time_limit.changed": { plural: false; placeholders: never; tags: never }
+  "securityRecord.kind.new_ticket_limit.changed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.topic.created": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.topic.renamed": { plural: false; placeholders: never; tags: never }
   "securityRecord.kind.topic.moved": { plural: false; placeholders: never; tags: never }
@@ -2196,6 +2208,7 @@ export interface Messages {
   "securityRecord.about.sla": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.sla_settings": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.inbox_time_limit": { plural: false; placeholders: never; tags: never }
+  "securityRecord.about.new_ticket_limit": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.topic": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.asset_kind": { plural: false; placeholders: never; tags: never }
   "securityRecord.about.live_details_order": { plural: false; placeholders: never; tags: never }
@@ -2251,6 +2264,7 @@ export interface Messages {
   "securityRecord.setting.atAllHours": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.toRespect": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.atRisk": { plural: false; placeholders: never; tags: never }
+  "securityRecord.setting.newTicketsAnHour": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.limit": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.retiredWithIt": { plural: false; placeholders: never; tags: never }
   "securityRecord.setting.firstOf": { plural: false; placeholders: "number" | "values"; tags: never }

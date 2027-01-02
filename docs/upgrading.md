@@ -55,6 +55,13 @@ the one before may not run on the database they leave: going back then means res
 - The inbox goes on past its 200 oldest messages, and its number in the bar and on the bench is of all that wait, so
   that it can be higher than before. It is searched by sender, and all the messages of an address can be
   [discarded at once](guide/inbox.md#discarding-all-from-one-sender).
+- **One address opens at most 20 new tickets by mail within an hour.** Its further messages that would open one wait in
+  the inbox, which says why, until an agent sorts them; answers to tickets are never held back
+  ([the guide](guide/inbox.md#many-messages-from-one-address)). If a system writes you more than that from one
+  address, such as a monitoring tool or a form on your site, an agent with the Administrator role sets a higher number,
+  up to 1000, right after the upgrade: **Administration**, **Mail and sign-in**. The tickets opened before the upgrade
+  do not count. Scripts: in `GET /api/inbox` such a message has `held_back`; the number is read and set at
+  `/api/admin/mail/new-ticket-limit`.
 - The e-mail with a link to sign in to the portal greets every requester alike, without their name.
 - The MeshCentral add-on colours the volumes that are nearly full in an asset's live details: a warning
   from 90% used, a problem from 95%. Those below 90%, which had no state, are now ok. The asset's
@@ -68,7 +75,8 @@ the one before may not run on the database they leave: going back then means res
   sign-outs, every change to agents, roles, customer access, add-ons, local sign-in, the portal's e-mail
   link and figures per agent, also from the command line, and every export agents make.
   **Configuration** has every change to the other settings, with the values before and after: SLAs, the
-  inbox time limit, topics, asset kinds, the display names of add-ons and their order for live details. It
+  inbox time limit, how many new tickets one address opens by mail, topics, asset kinds, the display names of
+  add-ons and their order for live details. It
   also has every change to customers, requesters, sites, assets and services, which one and which fields and
   never what they say, with one entry for each import and one for each run of an add-on that changes assets
   ([the guide](guide/administration.md#of-customers-requesters-sites-assets-and-services)).

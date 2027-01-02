@@ -7,11 +7,25 @@ Rules agreed with the maintainer that the ticket schema must respect. Terms are 
 
 - A reply to an existing ticket attaches to that ticket, whoever sends it: replies are recognised
   by their mail headers, not by the sender.
-- A new message from a known requester opens a new ticket, unless it is automatic (see below).
+- A new message from a known requester opens a new ticket, unless it is automatic or its address has opened too
+  many (see below).
 - A message from an unidentified sender waits in the inbox, where an agent opens a ticket for it,
   attaches it to an existing ticket or discards it.
 - The inbox is read in pages, the oldest message first, and can be narrowed to a sender: a whole address or a
   whole mail domain, in any case. A subdomain is another domain. Its count stays that of all that wait.
+- One address opens at most 20 new tickets by mail within an hour, unless an Administrator sets another number, from
+  1 to 1000, which holds from the next message. Its further messages that would open one are held back: each waits in
+  the inbox, which says why and whose ticket it would have opened, and registers no requester. An hour after the
+  first of those tickets the next message opens one again. What was held back opens no ticket by itself later: an
+  agent sorts it as any other message, one by one or all of a sender's. The sender is told nothing, as of any message
+  in the inbox.
+- What counts is the tickets that messages of the address opened as they were read, in the hour before by the core's
+  clock, those that follow a closed ticket included, whatever became of them since. Tickets opened by an agent, by
+  hand or from a message in the inbox, in the portal or by an add-on do not. The case of the letters makes no
+  difference, and each address of a requester counts apart.
+- A reply is never held back, one to a closed ticket included, which opens a ticket that follows it. A message that
+  waits for a reason of its own, as it is automatic or its sender is unidentified, departed or of an offboarded
+  customer, says that one only.
 - All the messages of an address, not of a domain, are discarded at once by who sorts the inbox, once they have
   seen how many there are and confirmed it. Those that were there when the number was shown are, of the ones the
   agent sees, each as if discarded by hand. One that came after stays, one sorted meanwhile is left as it is, and
@@ -181,7 +195,8 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   viewing the state of the mail and of signing in, reading the record of remote sessions, reading and
   exporting the activity record, changing how long the latter is kept and the syslog server it is sent
   to, reading and changing whether and when personal data is anonymised by itself, importing,
-  asset kinds, topics, SLAs and the inbox time limit, turning figures per agent on and off
+  asset kinds, topics, SLAs and the inbox time limit, changing how many new tickets one address opens by mail,
+  turning figures per agent on and off
   and reading the record of it, turning the recording of the work on tickets on and off, creating, changing
   and removing services, creating, offboarding and bringing back customers, mapping a name of an add-on's
   system that no customer has yet, registering a customer's mail domain, sending an announcement from a parent
@@ -198,7 +213,9 @@ Decided in [ADR 0012](adr/0012-customer-access-is-on-the-agent-apart-from-the-ro
   limited agent still removes the domains and addresses of their customers.
 - A limited agent sees in the inbox only the messages whose sender leads to one of their customers
   for certain (a departed requester, an address or domain of an offboarded customer, with nothing
-  about the sender leading to another customer), and sorts them only towards their customers. They
+  about the sender leading to another customer), and those held back in place of a ticket of one of their
+  customers, as they would see the ticket: with the requester moved to another customer they go there, as the
+  tickets do. They sort them only towards their customers. They
   are not offered to open a ticket, by hand or by accepting a proposal, from the message of a sender
   nobody knows whose address they may register with none of the customers they can open tickets for,
   as one at the domain of an offboarded customer: the inbox says that only an agent with access to
@@ -421,8 +438,9 @@ Decided in [ADR 0008](adr/0008-identity-providers-authenticate-the-product-autho
   the same for all its entries.
 - Every change to a setting of the installation has an entry of configuration, unless it is one of security
   below: SLAs (made, renamed, edited, made the default, retired) and what the installation says for all of
-  them, the inbox time limit, topics (added, renamed, moved, shown to requesters or hidden, retired,
-  brought back), asset kinds (added, edited), the order of the add-ons for live details, and an add-on's
+  them, the inbox time limit, how many new tickets one address opens by mail within an hour, topics (added,
+  renamed, moved, shown to requesters or hidden, retired, brought back), asset kinds (added, edited), the order of
+  the add-ons for live details, and an add-on's
   display name, which the add-on gives itself: the entry says that the add-on did it.
 - Every change to customers, requesters, sites, assets and services has one too, whoever makes it. Of
   customers: added, edited (the choice of the SLA and the thresholds of their own included), a mail domain
@@ -1074,7 +1092,8 @@ Decided in [ADR 0022](adr/0022-personal-data-is-anonymised-not-deleted-and-the-t
   them first, and on which tickets to look.
 - A message on no ticket is the customer's when one of its requesters wrote it, or when the inbox attributed it to the
   customer and its sender neither is nor was a requester of another one. For one that waits that is the customer that
-  has the sender's mail domain; for one that was sorted, such as one discarded, the customer kept as it was. It is
+  has the sender's mail domain or, when it was held back, the one whose ticket it would have opened; for one that was
+  sorted, such as one discarded, the customer kept as it was. It is
   emptied, and leaves the inbox discarded. One sorted when it was nobody's, as before the customer had the domain,
   stays whole, since it may be somebody else's, until its time as a discarded message has passed (see below): whoever
   anonymises is told how many there are. What stays is counted in the statistics for the customer it was attributed to.

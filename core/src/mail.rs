@@ -4,7 +4,9 @@
 //! a reply joins its ticket, a new message from a known requester opens a ticket, and anything
 //! else waits in the inbox, as does everything from a departed requester or an offboarded
 //! customer ("People", "Customers, assets and services"). A message a mail system wrote by itself
-//! joins the ticket it answers without changing it, and waits in the inbox rather than open one.
+//! joins the ticket it answers without changing it, and waits in the inbox rather than open one. So does a
+//! new message from an address that has opened as many tickets in the last hour as it may
+//! (`new_ticket_limit`).
 
 use mail_parser::{Message, MessageParser};
 use serde::{Deserialize, Serialize};
@@ -15,6 +17,7 @@ use uuid::Uuid;
 
 use crate::clock::Clock;
 use crate::error::{crossed_another_change, of_the_database_itself};
+use crate::new_ticket_limit;
 use crate::requesters::Recognised;
 use crate::security_record::{MadeFor, Written};
 use crate::tickets::{Opener, Opening, Priority, TicketState};
@@ -238,11 +241,15 @@ pub async fn route(
         }
     }
 
+    // An automatic message opens no ticket, and so waits for no turn.
+    if !incoming.automatic {
+        new_ticket_limit::take_turn_of(tx, &incoming.from_address).await?;
+    }
     let at = clock.now();
     // 1. Everything from a departed requester or an offboarded customer waits in the inbox,
     //    replies included.
     if waits_in_the_inbox(tx, &incoming.from_address).await? {
-        insert_message(tx, incoming, None, at).await?;
+        insert_message(tx, incoming, Goes::ToTheInbox, at).await?;
         return Ok((Routed::Inbox, None));
     }
 
@@ -258,7 +265,7 @@ pub async fn route(
     match answered(tx, &thread).await? {
         Some(Answered::Open(ticket_id)) => {
             let at = crate::ticket_history::instant_on(tx, ticket_id, clock).await?;
-            let message = insert_message(tx, incoming, Some(ticket_id), at).await?;
+            let message = insert_message(tx, incoming, Goes::OnTicket(ticket_id), at).await?;
             // An automatic one changes nothing on the ticket, not even when it last changed.
             if incoming.automatic {
                 return Ok((Routed::Reply { ticket_id }, None));
@@ -275,18 +282,50 @@ pub async fn route(
 
     // 3. An automatic message opens no ticket and registers no requester.
     if incoming.automatic {
-        insert_message(tx, incoming, None, at).await?;
+        insert_message(tx, incoming, Goes::ToTheInbox, at).await?;
         return Ok((Routed::Inbox, None));
     }
 
     // 4. Identify the sender: a registered requester, or a domain registered on a customer.
-    let Some((requester_id, customer_id, made)) = identify_sender(tx, clock, incoming).await?
-    else {
-        insert_message(tx, incoming, None, at).await?;
-        return Ok((Routed::Inbox, None));
+    let address = &incoming.from_address;
+    let (customer_id, known) = match crate::requesters::recognise(tx, address).await? {
+        Recognised::Requester { id, customer } => (customer, Some(id)),
+        Recognised::Domain { customer } => (customer, None),
+        // A departed requester, one of an offboarded customer, or an address of no registered
+        // domain: not identified.
+        Recognised::Excluded | Recognised::Unknown => {
+            insert_message(tx, incoming, Goes::ToTheInbox, at).await?;
+            return Ok((Routed::Inbox, None));
+        }
     };
 
-    // 5. A new message from a known requester opens a ticket, one answering a closed ticket too:
+    // 5. Past the limit of its address it is held back, and registers no requester. One that answers a
+    //    closed ticket is a reply, which never is.
+    if follows.is_none() && new_ticket_limit::is_reached(tx, address, at).await? {
+        let held_back = Goes::HeldBack {
+            customer: customer_id,
+        };
+        insert_message(tx, incoming, held_back, at).await?;
+        return Ok((Routed::Inbox, None));
+    }
+    let (requester_id, made) = match known {
+        Some(requester) => (requester, None),
+        None => {
+            let (requester, entry) = crate::requesters::create_by_core(
+                tx,
+                clock,
+                MadeFor::IncomingMail,
+                customer_id,
+                address,
+                incoming.from_name.as_deref(),
+            )
+            .await
+            .map_err(crate::error::Error::into_anyhow)?;
+            (requester, Some(entry))
+        }
+    };
+
+    // 6. A new message from a known requester opens a ticket, one answering a closed ticket too:
     //    the sender's, which may be another customer's than the closed ticket's.
     let ticket_id = Uuid::new_v4();
     let title = if incoming.subject.is_empty() {
@@ -309,7 +348,7 @@ pub async fn route(
         },
     )
     .await?;
-    insert_message(tx, incoming, Some(ticket_id), at).await?;
+    insert_message(tx, incoming, Goes::OpensTicket(ticket_id), at).await?;
     Ok((Routed::NewTicket { ticket_id }, made))
 }
 
@@ -396,41 +435,31 @@ async fn waits_in_the_inbox(
     .await?)
 }
 
-/// Returns the requester and their customer, creating the requester when only the domain is
-/// known, with the entry of that. Departed requesters and senders of offboarded customers count as
-/// unidentified.
-async fn identify_sender(
-    tx: &mut Transaction<'_, Postgres>,
-    clock: &Clock,
-    incoming: &Incoming,
-) -> anyhow::Result<Option<(Uuid, Uuid, Option<Written>)>> {
-    let address = &incoming.from_address;
-    let customer_id = match crate::requesters::recognise(tx, address).await? {
-        Recognised::Requester { id, customer } => return Ok(Some((id, customer, None))),
-        Recognised::Domain { customer } => customer,
-        // A departed requester, one of an offboarded customer, or an address of no registered
-        // domain: not identified.
-        Recognised::Excluded | Recognised::Unknown => return Ok(None),
-    };
-    let (requester_id, entry) = crate::requesters::create_by_core(
-        tx,
-        clock,
-        MadeFor::IncomingMail,
-        customer_id,
-        address,
-        incoming.from_name.as_deref(),
-    )
-    .await
-    .map_err(crate::error::Error::into_anyhow)?;
-    Ok(Some((requester_id, customer_id, Some(entry))))
+/// Where a message goes as it is stored.
+enum Goes {
+    /// On a ticket there is, which it answers.
+    OnTicket(Uuid),
+    /// On the ticket it opens, which counts for the limit of its address.
+    OpensTicket(Uuid),
+    ToTheInbox,
+    /// To the inbox, in place of opening a ticket of `customer`, as its address is at the limit.
+    HeldBack {
+        customer: Uuid,
+    },
 }
 
 async fn insert_message(
     tx: &mut Transaction<'_, Postgres>,
     incoming: &Incoming,
-    ticket_id: Option<Uuid>,
+    goes: Goes,
     at: OffsetDateTime,
 ) -> anyhow::Result<Uuid> {
+    let (ticket_id, opened_ticket, held_for) = match goes {
+        Goes::OnTicket(ticket) => (Some(ticket), false, None),
+        Goes::OpensTicket(ticket) => (Some(ticket), true, None),
+        Goes::ToTheInbox => (None, false, None),
+        Goes::HeldBack { customer } => (None, false, Some(customer)),
+    };
     let id = Uuid::new_v4();
     // `in_reply_to` holds one id: the others go with the references, so that a message sorted from
     // the inbox is known to answer the same messages as a routed one.
@@ -442,8 +471,8 @@ async fn insert_message(
     sqlx::query(
         "INSERT INTO messages (id, ticket_id, direction, rfc_message_id, in_reply_to, \"references\",
                                from_address, from_name, subject, body_text, automatic,
-                               text_not_kept, created_at)
-         VALUES ($1, $2, 'inbound', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                               text_not_kept, created_at, opened_ticket_by_itself, held_for_customer_id)
+         VALUES ($1, $2, 'inbound', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
     )
     .bind(id)
     .bind(ticket_id)
@@ -457,6 +486,8 @@ async fn insert_message(
     .bind(incoming.automatic)
     .bind(incoming.text_not_kept.map(sqlx::types::Json))
     .bind(at)
+    .bind(opened_ticket)
+    .bind(held_for)
     .execute(&mut **tx)
     .await?;
     let ticket_number: Option<i64> = match ticket_id {
@@ -620,7 +651,7 @@ async fn park_as_it_is(
     };
     for incoming in [incoming, &without_identifiers] {
         let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
-        match insert_message(&mut attempt, incoming, None, clock.now()).await {
+        match insert_message(&mut attempt, incoming, Goes::ToTheInbox, clock.now()).await {
             Ok(_) => return Ok(attempt.commit().await?),
             Err(error) => {
                 attempt.rollback().await?;

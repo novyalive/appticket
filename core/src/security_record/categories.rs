@@ -128,6 +128,7 @@ impl Kind {
             | Kind::SlaRetired
             | Kind::SlaSettingsChanged
             | Kind::InboxTimeLimitChanged
+            | Kind::NewTicketLimitChanged
             | Kind::TopicCreated
             | Kind::TopicRenamed
             | Kind::TopicMoved
@@ -280,6 +281,7 @@ impl Kind {
         Kind::SlaRetired,
         Kind::SlaSettingsChanged,
         Kind::InboxTimeLimitChanged,
+        Kind::NewTicketLimitChanged,
         Kind::TopicCreated,
         Kind::TopicRenamed,
         Kind::TopicMoved,

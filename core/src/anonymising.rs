@@ -857,7 +857,8 @@ async fn messages_to_empty(
 /// The messages received that are on no ticket, not anonymised yet, and are of `customer`, whose mail domains are
 /// `domains`: those of its requesters, and those of nobody who was ever a requester of another customer that the
 /// inbox attributed to it. Of one that was sorted, such as one discarded, that is the customer kept as it was: when
-/// none was, nobody can tell whose it is, and it stays. Of one that waits, it is the one that has the domain now.
+/// none was, nobody can tell whose it is, and it stays. Of one that waits, it is the one that has the domain now or,
+/// when it was held back, the one whose ticket it would have opened.
 async fn on_no_ticket_of(
     tx: &mut Transaction<'_, Postgres>,
     customer: Uuid,
@@ -874,8 +875,9 @@ async fn on_no_ticket_of(
                              WHERE who.customer_id = $1 AND who.id = had_address(",
         their_address!(),
         ", m.created_at)))
-                OR (coalesce(m.sorted_for_customer_id, m.anonymised_customer_id, $1) = $1
-                    AND (m.sorted_for_customer_id IS NOT NULL OR (m.sorted_at IS NULL AND ",
+                OR (coalesce(m.sorted_for_customer_id, m.anonymised_customer_id, m.held_for_customer_id, $1) = $1
+                    AND (coalesce(m.sorted_for_customer_id, m.held_for_customer_id) IS NOT NULL
+                         OR (m.sorted_at IS NULL AND ",
         at_the_domains!("$2"),
         ")) AND ",
         of_no_other_customer!("$1"),

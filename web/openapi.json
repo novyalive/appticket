@@ -2245,6 +2245,91 @@
         }
       }
     },
+    "/api/admin/mail/new-ticket-limit": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "How many new tickets one address opens by mail within an hour. Past it, its messages that would open one\nwait in the inbox instead, with `held_back`. Needs the permission to view the state of the mail.",
+        "operationId": "new_ticket_limit",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewTicketLimit"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Changes how many new tickets one address opens by mail within an hour, from the next message read on, and\nrecords it with the number before and after. Only an Administrator can. The same number as now changes\nnothing, and is not recorded. The messages held back until then stay in the inbox.",
+        "operationId": "set_new_ticket_limit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTicketLimit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/permissions": {
       "get": {
         "tags": [
@@ -3118,6 +3203,7 @@
                 "sla.retired",
                 "sla_settings.changed",
                 "inbox_time_limit.changed",
+                "new_ticket_limit.changed",
                 "topic.created",
                 "topic.renamed",
                 "topic.moved",
@@ -3444,6 +3530,7 @@
                 "sla.retired",
                 "sla_settings.changed",
                 "inbox_time_limit.changed",
+                "new_ticket_limit.changed",
                 "topic.created",
                 "topic.renamed",
                 "topic.moved",
@@ -6477,7 +6564,7 @@
         "tags": [
           "inbox"
         ],
-        "summary": "Messages waiting in the inbox, a page at a time, oldest first. An agent limited to some customers gets\nonly the messages whose sender leads to one of them for certain: a departed requester, or an address or\ndomain of an offboarded customer, with nothing about the sender leading to another customer.",
+        "summary": "Messages waiting in the inbox, a page at a time, oldest first. An agent limited to some customers gets\nonly the messages whose sender leads to one of them for certain: a departed requester, or an address or\ndomain of an offboarded customer, with nothing about the sender leading to another customer. They get as\nwell the messages held back in place of a ticket of one of them (`held_back`).",
         "description": "A page that is not the last answers with the header `hd-next-cursor`: asked again with it as `cursor`, and\nthe same `sender`, the inbox goes on from there. Every page is of the customer access of its own request. A\nmessage that waits all the while comes once, whatever arrives or is sorted meanwhile. One that arrives\ncomes after those read, but for one saved late, or received by a core whose clock is behind, whose place can\nbe before the last ones read: it is there when the inbox is read again from its first page.",
         "operationId": "list_inbox",
         "parameters": [
@@ -16207,6 +16294,7 @@
           "sla",
           "sla_settings",
           "inbox_time_limit",
+          "new_ticket_limit",
           "topic",
           "asset_kind",
           "live_details_order",
@@ -17920,6 +18008,30 @@
           }
         }
       },
+      "HeldBack": {
+        "type": "object",
+        "description": "That a message would have opened a ticket, and whose.",
+        "required": [
+          "reason",
+          "customer"
+        ],
+        "properties": {
+          "customer": {
+            "$ref": "#/components/schemas/CustomerRef",
+            "description": "The customer whose ticket it would have opened."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/HeldBackReason"
+          }
+        }
+      },
+      "HeldBackReason": {
+        "type": "string",
+        "description": "Why a message that would have opened a ticket waits in the inbox.",
+        "enum": [
+          "many_from_address"
+        ]
+      },
       "Holder": {
         "type": "object",
         "description": "The requester an asset has been given to.",
@@ -18191,6 +18303,17 @@
               "null"
             ]
           },
+          "held_back": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeldBack",
+                "description": "Set when the message would have opened a ticket and was held back; empty when it waits for any other\nreason. It opens none by itself later."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -18425,6 +18548,7 @@
           "sla.retired",
           "sla_settings.changed",
           "inbox_time_limit.changed",
+          "new_ticket_limit.changed",
           "topic.created",
           "topic.renamed",
           "topic.moved",
@@ -19541,6 +19665,22 @@
             ],
             "format": "uuid",
             "description": "What the ticket is about, as setting its topic afterwards takes it: a topic of the list, at\nany level and not retired, those requesters do not see included. Omit it, or give null, for\nnone. Opening tickets is enough to give it here."
+          }
+        }
+      },
+      "NewTicketLimit": {
+        "type": "object",
+        "description": "How many new tickets one address opens by mail within an hour.",
+        "required": [
+          "limit"
+        ],
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "description": "From 1 to 1000.",
+            "maximum": 1000,
+            "minimum": 1
           }
         }
       },

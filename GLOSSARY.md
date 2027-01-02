@@ -248,6 +248,11 @@ _Avoid_: Queue, spool
 Where incoming messages that no ticket has claimed wait for an agent to decide what to do with them.
 _Avoid_: Queue, triage
 
+**Held back**:
+Said of a message that would have opened a ticket and waits in the inbox instead, because its address opened as
+many by mail within the last hour as the help desk allows one address.
+_Avoid_: Blocked, spam, quarantined, suspended
+
 **Inbox time limit**:
 The time within which a message waiting in the inbox should be sorted; one for the whole help
 desk, and part of no SLA.

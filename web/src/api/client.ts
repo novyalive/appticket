@@ -90,6 +90,7 @@ export type SlaWhatIfShares = Schemas['SlaWhatIfShares']
 export type SlaPriorityTimes = Schemas['SlaPriorityTimes']
 export type SlaSettings = Schemas['SlaSettings']
 export type CurrentInboxTimeLimit = Schemas['CurrentInboxTimeLimit']
+export type NewTicketLimit = Schemas['NewTicketLimit']
 export type InboxMessageTimeLimit = Schemas['InboxMessageTimeLimit']
 export type SlaTime = Schemas['SlaTime']
 export type StatisticsTicketsInBucket = Schemas['StatisticsTicketsInBucket']
@@ -880,6 +881,17 @@ export function getInboxTimeLimit(ownRefresh: OwnRefresh = false): Promise<Curre
 export async function setInboxTimeLimit(limit: SlaTime | null): Promise<void> {
   const request: Schemas['InboxTimeLimit'] = { limit }
   await call('PUT', '/api/inbox-time-limit', request)
+}
+
+/** How many new tickets one address opens by mail within an hour. */
+export function getNewTicketLimit(): Promise<NewTicketLimit> {
+  return json('GET', '/api/admin/mail/new-ticket-limit')
+}
+
+/** Changes that number, from 1 to 1000, from the next message read on. */
+export async function setNewTicketLimit(limit: number): Promise<void> {
+  const request: NewTicketLimit = { limit }
+  await call('PUT', '/api/admin/mail/new-ticket-limit', request)
 }
 
 /** Mail from the domain then opens tickets for this customer. */

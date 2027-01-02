@@ -333,6 +333,10 @@ pub enum Kind {
     #[serde(rename = "inbox_time_limit.changed")]
     #[sqlx(rename = "inbox_time_limit.changed")]
     InboxTimeLimitChanged,
+    /// How many new tickets one address opens by mail within an hour was changed: `new_tickets_an_hour`.
+    #[serde(rename = "new_ticket_limit.changed")]
+    #[sqlx(rename = "new_ticket_limit.changed")]
+    NewTicketLimitChanged,
     /// A topic was added.
     #[serde(rename = "topic.created")]
     #[sqlx(rename = "topic.created")]
@@ -906,6 +910,11 @@ pub enum What<'a> {
         before: Option<Amount>,
         after: Option<Amount>,
     },
+    /// How many new tickets one address opens by mail within an hour.
+    NewTicketLimitChanged {
+        before: i32,
+        after: i32,
+    },
     TopicCreated {
         names: &'a PerLanguage,
         /// The topic it is under, if it is not at the top of the list.
@@ -1401,6 +1410,7 @@ impl What<'_> {
             What::SlaRetired => Kind::SlaRetired,
             What::SlaSettingsChanged { .. } => Kind::SlaSettingsChanged,
             What::InboxTimeLimitChanged { .. } => Kind::InboxTimeLimitChanged,
+            What::NewTicketLimitChanged { .. } => Kind::NewTicketLimitChanged,
             What::TopicCreated { .. } => Kind::TopicCreated,
             What::TopicRenamed { .. } => Kind::TopicRenamed,
             What::TopicMoved { .. } => Kind::TopicMoved,
@@ -1724,6 +1734,10 @@ impl What<'_> {
             What::InboxTimeLimitChanged { before, after } => {
                 both(json!({"limit": before}), json!({"limit": after}))
             }
+            What::NewTicketLimitChanged { before, after } => both(
+                json!({"new_tickets_an_hour": before}),
+                json!({"new_tickets_an_hour": after}),
+            ),
             What::TopicCreated {
                 names,
                 parent,
@@ -1999,6 +2013,8 @@ pub enum Concerned {
     SlaSettings,
     /// The time within which a message waiting in the inbox should be sorted.
     InboxTimeLimit,
+    /// How many new tickets one address opens by mail within an hour.
+    NewTicketLimit,
     /// A topic, by its place in the list before the change.
     Topic(NamedTopic),
     /// An asset kind, by the name it had before the change.
@@ -2078,6 +2094,7 @@ impl Concerned {
             Concerned::Sla(sla) => (Concerns::Sla, Some(sla.id), Some(&sla.name)),
             Concerned::SlaSettings => only_one(Concerns::SlaSettings),
             Concerned::InboxTimeLimit => only_one(Concerns::InboxTimeLimit),
+            Concerned::NewTicketLimit => only_one(Concerns::NewTicketLimit),
             Concerned::Topic(topic) => (Concerns::Topic, Some(topic.id), Some(&topic.path)),
             Concerned::AssetKind { id, name } => (Concerns::AssetKind, Some(*id), Some(name)),
             Concerned::LiveDetailsOrder => only_one(Concerns::LiveDetailsOrder),
@@ -2148,6 +2165,8 @@ pub enum Concerns {
     SlaSettings,
     /// The time within which a message waiting in the inbox should be sorted.
     InboxTimeLimit,
+    /// How many new tickets one address opens by mail within an hour.
+    NewTicketLimit,
     Topic,
     AssetKind,
     /// The order of add-ons for live details.

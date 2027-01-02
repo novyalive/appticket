@@ -315,7 +315,7 @@ function InboxItem({ message: m, only, customers, canSort, onDone, onChanged, on
 }) {
   const { t, rich, errorText } = useI18n()
   const [action, setAction] = useState<Action>(null)
-  const [customerId, setCustomerId] = useState('')
+  const [chosen, setChosen] = useState<string | null>(null)
   const [ticketNumber, setTicketNumber] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -324,6 +324,8 @@ function InboxItem({ message: m, only, customers, canSort, onDone, onChanged, on
   const attachButton = useRef<HTMLButtonElement>(null)
   const customerField = useRef<HTMLSelectElement>(null)
   const canOpen = !m.opening_needs_all_customers
+  // One held back is for the customer whose ticket it would have opened, unless the agent chooses another.
+  const customerId = chosen ?? customers?.find((c) => c.id === m.held_back?.customer.id)?.id ?? ''
   const sender = m.from_name ? `${m.from_name} <${m.from_address}>` : m.from_address
   // One without a usable sender has no address to look for.
   const address = isAddress(m.from_address) && m.from_address !== only.toLowerCase() ? (
@@ -416,6 +418,7 @@ function InboxItem({ message: m, only, customers, canSort, onDone, onChanged, on
             ? <><span className="name">{m.from_name}</span> &lt;{address}&gt;</>
             : <span className="name">{address}</span>}
           {m.automatic && <> <Tag>{t('inbox.automatic')}</Tag></>}
+          {m.held_back && <> <Tag tone="warn">{t('inbox.manyFromAddress')}</Tag></>}
           {m.departed_from && <DepartedMarker from={m.departed_from} />}
           {m.time_limit && <> <TimeLimitTag standing={m.time_limit} /></>}
         </span>
@@ -427,6 +430,7 @@ function InboxItem({ message: m, only, customers, canSort, onDone, onChanged, on
           {rich('inbox.answersClosed', { ticket: <FollowedTicket followed={m.answers_closed} /> })}
         </p>
       )}
+      {m.held_back && <p className="answers">{t('inbox.heldBack', { customer: m.held_back.customer.name })}</p>}
       <MessageText message={m} named={named} sender={sender} onSignedOut={onSignedOut} />
 
       {m.proposal && (
@@ -456,7 +460,7 @@ function InboxItem({ message: m, only, customers, canSort, onDone, onChanged, on
           <label>
             {t('inbox.customer')}
             <select ref={customerField} required value={customerId} disabled={!customers}
-              onChange={(e) => setCustomerId(e.target.value)}>
+              onChange={(e) => setChosen(e.target.value)}>
               <option value="">{customers ? t('customer.choose') : t('customer.loading')}</option>
               {customers?.map((c) => (
                 <option key={c.id} value={c.id}>{c.is_help_desk ? t('customer.helpDesk', { name: c.name }) : c.name}</option>

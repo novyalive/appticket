@@ -10,9 +10,9 @@ import {
 } from './api/client'
 import { Card } from './Card'
 import { useI18n } from './i18n/context'
+import { NumberSettingField } from './NumberSettingField'
 import { anonymisingReminders, limits, useRetentionWords } from './personalDataWords'
 import { Problem } from './Problem'
-import { RetentionTimeField } from './RetentionTimeField'
 import { adminHref, defaultFilters, ticketsHref } from './route'
 import { SwitchWithNotice, type SwitchWords } from './SwitchWithNotice'
 import { UpgradeStep } from './UpgradeStep'
@@ -205,7 +205,7 @@ function ByItself<N>({ on, time, waits, limits, count, change, noticeNow, counti
         noticeAlso={<ConcernedNow key={refusals} time={time} count={count} onSignedOut={onSignedOut} onRead={setShown} words={noticeNow} counting={counting} />}
         words={words} />
       <div>
-        <RetentionTimeField now={time} {...limits} sentence={field} {...fieldWords} save={saveTime} reload={reload} onSignedOut={onSignedOut} />
+        <NumberSettingField now={time} least={limits.shortest} most={limits.longest} sentence={field} {...fieldWords} save={saveTime} reload={reload} onSignedOut={onSignedOut} />
       </div>
     </>
   )
