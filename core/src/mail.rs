@@ -551,14 +551,15 @@ pub(crate) async fn emit_received(
 
 /// Routes one fetched message. One that cannot be parsed or routed is parked in the inbox, so that one bad
 /// message never stops the ones after it. Returns the entry of the requester its sender is made, if they are
-/// made one, to be logged once `tx` is committed.
+/// made one, to be logged once `tx` is committed. The links to choose a new password that are in it end.
 pub async fn store(
     tx: &mut Transaction<'_, Postgres>,
     clock: &Clock,
     uid: i64,
     raw: &[u8],
 ) -> anyhow::Result<Option<Written>> {
-    route_or_park(
+    let links = crate::password_links::links_in(tx, raw).await;
+    let made = route_or_park(
         tx,
         clock,
         uid,
@@ -566,7 +567,9 @@ pub async fn store(
         raw,
         TextNotKept::Unreadable,
     )
-    .await
+    .await?;
+    crate::password_links::end(tx, &links).await;
+    Ok(made)
 }
 
 /// Routes, or parks, a message of which at most the `headers` were fetched, as [`store`] does the

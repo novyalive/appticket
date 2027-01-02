@@ -86,6 +86,38 @@ English: a word of another language with a year after it may be taken, and is st
 Nothing of a password leaves the help desk's core to be checked. A password you had from before this
 rule goes on working until you change it.
 
+## When you have forgotten your password
+
+Press **Forgotten password?** on the sign-in page and type the e-mail you sign in with. The help desk sends
+you a link, in the language the page is in: open it and choose a new password, which follows [the rule
+above](#your-password). Then sign in with it. Wherever you were signed in, you are signed out.
+
+If you were made to wait for [too many wrong passwords](#when-a-password-is-wrong), the new password lets you in at
+once, unless the wait is for wrong codes of [two-step sign-in](two-step-sign-in.md) or for the network address you
+are at. Those are not forgotten with a link: wait as long as the page says.
+
+- The link works once, within 30 minutes of asking for it, and only the latest one you asked for does. Opening
+  it does not use it up: choosing the password does. If your password or your e-mail is changed meanwhile, ask for
+  another.
+- If you have [two-step sign-in](two-step-sign-in.md), you still give its code afterwards. The link does not take
+  the place of the app or of a recovery code.
+- The page says the same whatever you type, so that nobody learns from it who is an agent. After several
+  requests it waits before it answers, and then sends no more links for a while: give the first one a few
+  minutes, and look in the spam too.
+
+No link arrives when you have no password of the help desk's, because you sign in through the identity provider,
+when you are deactivated, or when your e-mail is one the help desk itself reads, where your colleagues would find
+it. A link that reaches the help desk in another way, by another name of its mailbox or because you forward your
+mail there, does not work any more when it comes into the inbox.
+
+**If the page does not offer it**, the help desk cannot send mail, or does not know its own public address. Then,
+and whenever no link arrives, ask an agent who manages agents for a new password, from Administration, or whoever runs
+the help desk, from [the command line](../deploy.md#agents-and-roles). You replace it with one of your own [as you sign
+in](#your-first-sign-in).
+
+If you get such an e-mail and did not ask for it, do nothing: your password has not changed. If it goes on, tell an
+Administrator, who sees in the [activity record](administration.md#of-security) where the requests come from.
+
 ## When a password is wrong
 
 After five wrong passwords in a quarter of an hour the help desk makes you wait before it checks the next
@@ -103,6 +135,10 @@ own, up to the ten who signed in there last. You have at most fifty known browse
 signed in from only once go first, from the oldest.
 
 Too many wrong passwords from one network address are refused in every browser there.
+
+If you do not remember the password, [ask for a link](#when-you-have-forgotten-your-password) instead of trying on:
+choosing a new one clears the wrong passwords counted for you. It does not clear wrong codes, which changing the
+password in **Your account** does not clear either, nor what is counted for the network address.
 
 ## Whether your work on tickets is recorded
 

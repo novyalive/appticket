@@ -64,6 +64,7 @@ mod oidc;
 mod outbound;
 mod pages;
 mod parents;
+mod password_links;
 mod passwords;
 mod personal_data_export;
 mod portal;
@@ -395,8 +396,10 @@ async fn main() -> anyhow::Result<()> {
                 .at_startup(&db, &by_clock)
                 .await
                 .context("checking the installation's key")?;
+            let links = link_settings(public_url.as_deref(), sender.as_ref(), smtp_url.is_some());
             let portal_links =
-                portal_links(public_url.as_deref(), sender.as_ref(), smtp_url.is_some());
+                links.map(|(url, sender)| portal::LinkSender::new(url, sender.clone()));
+            let mut mailbox_user = None;
             let mut mail = mail_status::MailStatus::default();
             match imap_url {
                 Some(url) => {
@@ -409,6 +412,7 @@ async fn main() -> anyhow::Result<()> {
                         vec![config.password.clone()],
                     );
                     mail.reading = Some(tracker.clone());
+                    mailbox_user = Some(config.user.clone());
                     tokio::spawn(imap::poll(
                         db.clone(),
                         config,
@@ -419,6 +423,13 @@ async fn main() -> anyhow::Result<()> {
                 }
                 None => tracing::warn!("HD_IMAP_URL is not set: no mail will be read"),
             }
+            let password_links = links.map(|(url, sender)| {
+                password_links::PasswordLinkSender::new(
+                    url,
+                    sender.clone(),
+                    mailbox_user.as_deref(),
+                )
+            });
             match smtp_url {
                 Some(url) => {
                     let transport = outbound::transport(&url, mail_ca_file.as_ref())?;
@@ -530,6 +541,7 @@ async fn main() -> anyhow::Result<()> {
                 clock: clock::Clock::system(),
                 asset_states: asset_states::Cache::default(),
                 portal_links,
+                password_links,
                 after_answer: tokio_util::task::TaskTracker::new(),
                 exports: Default::default(),
                 what_ifs: Default::default(),
@@ -590,16 +602,16 @@ fn behind_a_proxy(public_url: Option<&str>) -> bool {
         .is_some_and(|url| url.scheme() == "https")
 }
 
-/// Where requesters' sign-in links to the portal lead and who sends them: under `public_url`
-/// (HD_PUBLIC_URL), from `sender` (HD_MAIL_FROM), through the mail server when `smtp` says one is
-/// set (HD_SMTP_URL). Without any of them, or with a public address that is not https:// away from
-/// this machine, over which a link would travel in clear, the portal sends no links, as the log
-/// says; the rest of the help desk works as before.
-fn portal_links(
-    public_url: Option<&str>,
-    sender: Option<&outbound::Sender>,
+/// Where the links sent by e-mail lead and who sends them, those of requesters to sign in to the portal
+/// and those of agents to choose a new password: under `public_url` (HD_PUBLIC_URL), from `sender`
+/// (HD_MAIL_FROM), through the mail server when `smtp` says one is set (HD_SMTP_URL). Without any of
+/// them, or with a public address that is not https:// away from this machine, over which a link would
+/// travel in clear, no links are sent, as the log says; the rest of the help desk works as before.
+fn link_settings<'a>(
+    public_url: Option<&'a str>,
+    sender: Option<&'a outbound::Sender>,
     smtp: bool,
-) -> Option<portal::LinkSender> {
+) -> Option<(&'a str, &'a outbound::Sender)> {
     let why_not = match (
         public_url.map(str::trim).filter(|url| !url.is_empty()),
         sender,
@@ -608,11 +620,14 @@ fn portal_links(
         (_, None) => "HD_MAIL_FROM is not set".to_owned(),
         _ if !smtp => "HD_SMTP_URL is not set".to_owned(),
         (Some(url), Some(sender)) => match oidc::secure_unless_local(url, "HD_PUBLIC_URL") {
-            Ok(()) => return Some(portal::LinkSender::new(url, sender.clone())),
+            Ok(()) => return Some((url, sender)),
             Err(error) => format!("{error:#}"),
         },
     };
-    tracing::warn!("{why_not}: requesters cannot get links to sign in to the portal");
+    tracing::warn!(
+        "{why_not}: requesters cannot get links to sign in to the portal, nor agents links to choose a new \
+         password"
+    );
     None
 }
 
@@ -654,12 +669,12 @@ mod tests {
     use crate::cli::{AddonCommand, AgentCommand, CustomerCommand, RoleCommand};
     use crate::database::Database;
 
-    /// Sign-in links need the help desk's public address, its own address and a mail server to
+    /// The links sent by e-mail need the help desk's public address, its own address and a mail server to
     /// send them through; they travel in clear only on this machine.
     #[test]
-    fn the_portal_sends_links_only_with_both_addresses_a_mail_server_and_https() {
+    fn links_are_sent_only_with_both_addresses_a_mail_server_and_https() {
         let sender = crate::testing::sender();
-        let links = |url| super::portal_links(url, Some(&sender), true).is_some();
+        let links = |url| super::link_settings(url, Some(&sender), true).is_some();
         assert!(links(Some("https://helpdesk.example.com")));
         assert!(links(Some("http://localhost:5173")));
         assert!(!links(Some("http://helpdesk.example.com")));
@@ -667,8 +682,8 @@ mod tests {
         assert!(!links(Some("  ")));
         assert!(!links(None));
         let public = Some("https://helpdesk.example.com");
-        assert!(super::portal_links(public, None, true).is_none());
-        assert!(super::portal_links(public, Some(&sender), false).is_none());
+        assert!(super::link_settings(public, None, true).is_none());
+        assert!(super::link_settings(public, Some(&sender), false).is_none());
     }
 
     /// The core serves plain HTTP: something in front of it serves an https:// address, and it

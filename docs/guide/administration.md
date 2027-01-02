@@ -6,13 +6,15 @@ managed from the [command line](../deploy.md#agents-and-roles).
 
 ## Agents
 
-Whoever manages agents adds them, changes their role, resets their password, deactivates and
-reactivates them. The first password, and one that is reset, is generated and shown once, to pass on; the
-agent then has to choose their own [at the first sign-in with it](README.md#your-first-sign-in), by
-[the rule for passwords](README.md#your-password). You act only on agents whose role
-allows nothing beyond your own, and only an Administrator acts on Administrators. You do not reset
-your own password: you change it in **Your account**, giving the current one. The same rules hold for resetting
-[two-step sign-in](#two-step-sign-in-of-the-agents).
+Whoever manages agents adds them, changes their role, resets their password, deactivates and reactivates them.
+The first password, and one that is reset, is generated and shown once, to pass on; the agent then has to
+choose their own [at the first sign-in with it](README.md#your-first-sign-in), by [the rule for
+passwords](README.md#your-password). You act only on agents whose role allows nothing beyond your own, and
+only an Administrator acts on Administrators. You do not reset your own password: you change it in **Your
+account**, giving the current one. Your own e-mail address, which has no page here and is changed by a script,
+asks for the current password too. The same rules hold for resetting
+[two-step sign-in](#two-step-sign-in-of-the-agents). Agents who forgot their password can [get a link by
+e-mail](README.md#when-you-have-forgotten-your-password) by themselves, where the help desk can send it.
 
 A deactivated agent is signed out and cannot sign in. Their history stays, and their tickets that are
 not closed lose their assignee.
@@ -274,9 +276,10 @@ identity provider or as it starts. Under what happened, the entry says what it w
 - **Agents**: added, also at their first sign-in through the identity provider; edited, which is their
   name or e-mail address, also when they come from the identity provider; given another role;
   deactivated and reactivated.
-- **How agents sign in**: password changed by the agent, also at their first sign-in, reset by
-  someone else, or removed; two-step sign-in set up, moved to another app, given new recovery codes or removed by
-  the agent, or reset by someone else; identity
+- **How agents sign in**: password changed by the agent, also at their first sign-in, reset by someone else, or
+  removed; [link to choose a new password](README.md#when-you-have-forgotten-your-password) sent, which nobody is
+  known to have asked for, with the address the request came from, and password chosen with it; two-step sign-in
+  set up, moved to another app, given new recovery codes or removed by the agent, or reset by someone else; identity
   linked, at a sign-in through the identity provider, or unlinked. The entry never holds the password, a code or
   the app's key.
 - **Roles**: added; renamed; given other permissions, with those added and removed; made the default for

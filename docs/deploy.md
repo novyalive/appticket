@@ -79,10 +79,11 @@ the host has with Compose, or Caddy of the Compose install
 ([deploy/compose/reverse-proxy.md](../deploy/compose/reverse-proxy.md)). Whatever the proxy:
 
 - It serves HTTPS at the address of `HD_PUBLIC_URL`, the `https://` address agents open, with no
-  path, which the identity provider sends agents back to and requesters' sign-in links lead to.
-  It passes every request on, the UI, `/portal/` and `/api/` alike. The session cookies are
-  marked `Secure`, so browsers keep them only over HTTPS (Chrome and Firefox also for
-  `http://localhost`, which Safari may not).
+  path, which the identity provider sends agents back to, and which the links sent by e-mail lead
+  to: those for requesters to sign in and those for agents to choose a new password. It passes
+  every request on, the UI, `/portal/` and `/api/` alike. The session cookies are marked `Secure`,
+  so browsers keep them only over HTTPS (Chrome and Firefox also for `http://localhost`, which
+  Safari may not).
 - It adds the browser's address on the right of `X-Forwarded-For`. That is the only header the
   core reads from a proxy: it reads neither `X-Forwarded-Proto`, `X-Forwarded-Host` nor
   `Forwarded`, and uses no WebSocket.
@@ -473,6 +474,28 @@ unreadable ones.
 To give up a key that is not lost, see first that there is a copy of it for as long as a dump may need it,
 then give the core another one and restart it, and run the same command. The Secret that the chart generated
 is [deleted for that](kubernetes.md#the-installations-key).
+
+### Agents who have forgotten their password
+
+The sign-in page offers them [a link by e-mail](guide/README.md#when-you-have-forgotten-your-password) to choose a
+new one, as soon as the core has what it takes: `HD_PUBLIC_URL`, `HD_MAIL_FROM` and `HD_SMTP_URL`. With one of
+them missing, or with a public address on `http://` away from this machine, it does not, and the core says so in
+its log as it starts; an agent then gets a new password from Administration or with `hd agent set-password`. It is
+not offered either while [local sign-in is off](#switching-local-sign-in-off).
+
+The link leads to `HD_PUBLIC_URL`, never to the address a request came to, and works once within 30 minutes.
+Requests are limited as [failed sign-ins](kubernetes.md#failed-sign-ins) are, with their settings, for the e-mail
+typed and from the browser's address, and are counted apart from those and from the links of the portal; so the
+core has to know its [trusted proxies](#trusted-proxies) here too. The answer is the same whoever's the e-mail
+is.
+
+No link goes to an address whose mail the help desk reads, as every agent would find it there: `HD_MAIL_FROM`, the
+user of `HD_IMAP_URL` (without an `@`, at the domain of `HD_MAIL_FROM`) and every address the help desk has sent
+messages from. The log then says `no link to choose a new password was sent: the help desk reads the mail of the
+agent's address`, with the agent's identifier. The core cannot know of an alias of its mailbox that it never wrote
+from, nor of another mailbox that is forwarded to it: do not give an agent such an address. A link sent there does
+not work any more once the core has taken that e-mail in, so that nobody can use it from the inbox; whoever opens
+the mailbox itself with a mail program may find it before.
 
 ### The requesters' portal
 

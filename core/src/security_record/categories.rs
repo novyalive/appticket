@@ -65,15 +65,17 @@ impl Kind {
             // Someone keeps failing to sign in.
             Kind::SignInRefused => (Security, Error),
             // A sign-in that failed, or made without the app that whoever it is should have, or one that asks for
-            // its code no more; what someone may do or see, by another's hand; where an add-on's data goes
-            // and what it proves itself with, or no longer does; how people sign in, and whether agents are
-            // followed one by one; what is kept of the record and where it goes.
+            // its code no more; a password chosen by whoever reads the agent's mail; what someone may do or see,
+            // by another's hand; where an add-on's data goes and what it proves itself with, or no longer does;
+            // how people sign in, and whether agents are followed one by one; what is kept of the record and
+            // where it goes.
             Kind::SignInFailed
             | Kind::SignInCodeFailed
             | Kind::AgentRecoveryCodeUsed
             | Kind::AgentRoleChanged
             | Kind::AgentCustomerAccessChanged
             | Kind::AgentPasswordReset
+            | Kind::AgentPasswordChosenWithLink
             | Kind::AgentTwoStepRemoved
             | Kind::AgentTwoStepReset
             | Kind::RolePermissionsChanged
@@ -101,6 +103,7 @@ impl Kind {
             | Kind::AgentEdited
             | Kind::AgentPasswordChanged
             | Kind::AgentPasswordRemoved
+            | Kind::AgentPasswordLinkSent
             | Kind::AgentTwoStepSetUp
             | Kind::AgentTwoStepAppChanged
             | Kind::AgentRecoveryCodesMade
@@ -242,6 +245,8 @@ impl Kind {
         Kind::AgentCustomerAccessChanged,
         Kind::AgentPasswordChanged,
         Kind::AgentPasswordReset,
+        Kind::AgentPasswordLinkSent,
+        Kind::AgentPasswordChosenWithLink,
         Kind::AgentPasswordRemoved,
         Kind::AgentTwoStepSetUp,
         Kind::AgentTwoStepAppChanged,

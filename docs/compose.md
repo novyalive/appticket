@@ -236,7 +236,7 @@ of them. Set at least:
   ([The add-ons](#the-add-ons)).
 - `HD_PUBLIC_URL`: the `https://` address agents open the help desk at, with no path
   (`http://localhost:8080` for [a trial](#trying-it-on-one-machine)); requesters' sign-in links
-  lead to the [portal](deploy.md#the-requesters-portal) under it.
+  lead to the [portal](deploy.md#the-requesters-portal) under it, and agents' links to choose a new password to it.
 - `HD_HTTP_PORT` (and `HD_HTTP_ADDRESS`): where the core is published on the host for the proxy
   in front of it, `127.0.0.1:8080` unless set.
 - The mail servers: `HD_SECRET_IMAP_URL`, `HD_SECRET_SMTP_URL` and `HD_MAIL_FROM`, with the URLs

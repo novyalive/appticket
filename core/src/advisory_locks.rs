@@ -11,7 +11,8 @@
 //!
 //! 1. The turns taken before anything else: the sign-in counts ([`SIGN_INS_OF_ACCOUNT`] before
 //!    [`SIGN_INS_FROM_ADDRESS`], and so [`LINK_REQUESTS_OF_ACCOUNT`] before
-//!    [`LINK_REQUESTS_FROM_ADDRESS`]), then the failures they count, and
+//!    [`LINK_REQUESTS_FROM_ADDRESS`] and [`PASSWORD_LINK_REQUESTS_OF_ACCOUNT`] before
+//!    [`PASSWORD_LINK_REQUESTS_FROM_ADDRESS`]), then the failures they count, and
 //!    [`PROVIDER_SIGN_INS_FROM_ADDRESS`], each in a transaction that takes nothing else but the
 //!    entry it may write in the activity record; the tries at the steps of an agent's sign-ins under way, in
 //!    a statement that takes nothing else; an add-on's ticket reference as it opens a ticket;
@@ -19,11 +20,11 @@
 //!    [`ADDON_NAMES`], then the add-ons and their undelivered events; an add-on's list of names or of
 //!    conflicts, taken with nothing else.
 //! 2. The settings of the installation (`installation_settings`): whoever changes them, and a core that
-//!    starts, takes after them only the sign-ins under way, sessions and portal links that end then, so
-//!    that a session being opened reads them when it is written, after whose it is, and a sign-in under way
-//!    being used before it is taken, after whose it is too. The retention time of the security record is
-//!    changed as a session is opened: the agent who changes it is taken first, and nothing after the
-//!    settings.
+//!    starts, takes after them only the sign-ins under way, sessions, portal links and links to choose a
+//!    new password that end then, so that a session being opened reads them when it is written, after whose
+//!    it is, and a sign-in under way being used before it is taken, after whose it is too. The retention
+//!    time of the security record is changed as a session is opened: the agent who changes it is taken
+//!    first, and nothing after the settings.
 //! 3. The message of the inbox an agent sorts, or several, by id.
 //! 4. Customers, the one the message is attributed to included: one, or several after
 //!    [`SEVERAL_CUSTOMERS`], by id, or in its files' order for an import, which takes that turn before
@@ -49,7 +50,12 @@
 //!    Whoever changes them holds the agent, but for the statement that deletes those whose time has
 //!    passed, which waits for nobody and takes nothing else. So it is for the agent's two-step sign-in: how
 //!    they sign in beside the password, their recovery codes and what is being set up or made, which goes with
-//!    the session it is of.
+//!    the session it is of. And so for the link to choose a new password sent to them, which whoever sends or uses it
+//!    takes after the settings, with the e-mail that carries it, and so are those of the portal: the outbox takes
+//!    such an e-mail alone, and holds nothing while a mail server takes it. Whoever uses it holds the tries at the
+//!    steps of the agent's sign-ins under way too. An e-mail being taken in ends the link that is in it last of
+//!    all, before the mailbox's cursor: as it holds what comes after, it waits less than the database takes to look
+//!    for a circle (0.5 seconds), and then leaves the link there.
 //! 8. Tickets, by number (their numbers follow the order they were opened in), a parent and its
 //!    children included.
 //! 9. What is written on tickets or after them: their history, deadlines, services, topics (of two
@@ -203,6 +209,10 @@ pub const ANONYMISING_BY_TIME: i32 = 17;
 /// The new tickets that one sender's address opens by e-mail: its messages are read one at a time, whatever
 /// mailbox and core each comes through, so that each finds the tickets of those before it.
 pub const NEW_TICKETS_FROM_ADDRESS: i32 = 18;
+/// Requests for links to choose a new password for one account.
+pub const PASSWORD_LINK_REQUESTS_OF_ACCOUNT: i32 = 19;
+/// Requests for links to choose a new password from one network address.
+pub const PASSWORD_LINK_REQUESTS_FROM_ADDRESS: i32 = 20;
 
 /// Takes the turn of the class `class`, which has one for everything, until the transaction of `tx`
 /// ends.

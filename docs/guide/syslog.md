@@ -267,6 +267,7 @@ none does.
 | Role of the agent changed | `agent.role_changed` | security | warning |
 | Customer access changed | `agent.customer_access_changed` | security | warning |
 | Password reset | `agent.password_reset` | security | warning |
+| Password chosen with a link | `agent.password_chosen_with_link` | security | warning |
 | Two-step sign-in removed | `agent.two_step_removed` | security | warning |
 | Two-step sign-in reset | `agent.two_step_reset` | security | warning |
 | Permissions of the role changed | `role.permissions_changed` | security | warning |
@@ -292,6 +293,7 @@ none does.
 | Agent added | `agent.added` | security | notice |
 | Agent edited | `agent.edited` | security | notice |
 | Password changed | `agent.password_changed` | security | notice |
+| Link to choose a new password sent | `agent.password_link_sent` | security | notice |
 | Local password removed | `agent.password_removed` | security | notice |
 | Two-step sign-in set up | `agent.two_step_set_up` | security | notice |
 | Authenticator app changed | `agent.two_step_app_changed` | security | notice |

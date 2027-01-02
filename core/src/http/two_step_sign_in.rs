@@ -19,7 +19,7 @@ use super::client_address::ClientAddress;
 use super::{ApiError, AppState, Problem, marks_of, refused_or_internal};
 use crate::actor::Actor;
 use crate::auth::SignedIn;
-use crate::sign_in_limits::{Attempt, Checked};
+use crate::sign_in_limits::{Attempt, Checked, Tried};
 use crate::two_step_sign_in::{self, Asked, TwoStepRefused};
 
 /// For the answers that show what is not shown again: no cache keeps them.
@@ -130,7 +130,7 @@ async fn begin_setup(
     let (core, by) = (state.clone(), actor.clone());
     let begun = checked(&state, actor, attempt, async move {
         let begun = two_step_sign_in::begin(&core.db, turn, asked(&core, &by), &current_password);
-        Ok((begun.await?).map_or(Checked::Wrong, Checked::Completed))
+        Ok((begun.await?).map_or(Checked::Wrong, Checked::CurrentPassword))
     });
     let setup = (begun.await?)
         .ok_or_else(|| ApiError::Forbidden("the current password is wrong".into()))?;
@@ -257,7 +257,7 @@ where
     // Before the limits: what would not be looked at is no guess, so nothing is counted.
     two_step_sign_in::require_to_change(&state.db, key, agent.id, &code).await?;
     let marks = marks_of(jar);
-    let attempt = state.count_attempt(&actor, &agent.email, &marks, address);
+    let attempt = state.count_attempt(&actor, Tried::Code(agent.id), &marks, address);
     let attempt = attempt.await?;
     let with_it = AskedWithCode {
         core: state.clone(),

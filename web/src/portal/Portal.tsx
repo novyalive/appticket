@@ -21,6 +21,7 @@ import {
 import { useI18n } from '../i18n/context'
 import { LanguageSwitcher } from '../i18n/LanguageSwitcher'
 import { browserLocale, type Locale } from '../i18n/locale'
+import { dropFromAddress, tokenIn } from '../linkToken'
 import { LoadingOver } from '../LoadingOver'
 import { notClosed, usePortalHash } from '../route'
 import { useSessionEnd, type Deadlines, type EndReason } from '../sessionEnd'
@@ -50,21 +51,9 @@ function requestersLanguage(shown: Locale): Locale {
   return languageChosenHere ? shown : browserLocale()
 }
 
-/** The token of the sign-in link in the address after the #, if any. */
-function linkTokenIn(hash: string): string | null {
-  return hash.startsWith(linkRoute) && hash.length > linkRoute.length ? hash.slice(linkRoute.length) : null
-}
-
 /** The token of the sign-in link the portal was opened with, if any. Only reads. */
 function linkTokenInAddress(): string | null {
-  return linkTokenIn(window.location.hash)
-}
-
-/** Takes the link out of the address, so that it stays neither in the history nor on the screen. */
-function dropLinkFromAddress() {
-  if (window.location.hash.startsWith(linkRoute)) {
-    window.history.replaceState(null, '', window.location.pathname + window.location.search)
-  }
+  return tokenIn(linkRoute, window.location.hash)
 }
 
 /**
@@ -134,13 +123,13 @@ export function Portal() {
   const [lastHash, setLastHash] = useState(hash)
   if (hash !== lastHash) {
     setLastHash(hash)
-    const followed = linkTokenIn(hash)
+    const followed = tokenIn(linkRoute, hash)
     if (followed !== null) {
       setToken(followed)
       setRequester(null)
     }
   }
-  useEffect(() => { dropLinkFromAddress() }, [hash])
+  useEffect(() => { dropFromAddress(linkRoute) }, [hash])
 
   // Whether someone is signed in, asked once when the portal opens.
   useEffect(() => {

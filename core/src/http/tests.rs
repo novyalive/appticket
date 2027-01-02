@@ -68,6 +68,7 @@ mod original_not_stored;
 mod own_pages;
 mod own_password;
 mod parents_within_access;
+mod password_links;
 mod password_rule;
 mod personal_data_export;
 mod portal_identity_provider;
@@ -744,7 +745,7 @@ async fn with_local_sign_in_off_a_password_is_refused_the_same_way_for_every_acc
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         options,
-        serde_json::json!({"identity_provider": {"label": "Northgate"}, "local_sign_in": false})
+        serde_json::json!({"identity_provider": {"label": "Northgate"}, "local_sign_in": false, "forgotten_password": false})
     );
 
     for (email, password) in [
@@ -3253,9 +3254,11 @@ async fn an_addon_s_token_changes_nothing_but_its_own_calls(db: PgPool) {
                 continue;
             }
             // Signing in and out are open to anyone and need no session, and so is leaving a sign-in
-            // under way, which does nothing without its cookie; the portal is requesters', with a
-            // session cookie of its own, and an add-on's token is none.
+            // under way, which does nothing without its cookie, and asking for a link to choose a new
+            // password and following it; the portal is requesters', with a session cookie of its own,
+            // and an add-on's token is none.
             if ["/api/session", "/api/session/under-way"].contains(&&**path)
+                || path.starts_with("/api/session/password-link")
                 || path.starts_with("/api/portal/")
             {
                 continue;
@@ -3568,7 +3571,7 @@ async fn the_sign_in_page_offers_the_identity_provider_only_when_configured(db: 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         options,
-        serde_json::json!({"identity_provider": null, "local_sign_in": true})
+        serde_json::json!({"identity_provider": null, "local_sign_in": true, "forgotten_password": true})
     );
     let (status, _) = without
         .call("GET", "/api/session/identity-provider", None)
@@ -3602,7 +3605,8 @@ async fn the_sign_in_page_offers_the_identity_provider_only_when_configured(db: 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         options,
-        serde_json::json!({"identity_provider": {"label": "Northgate"}, "local_sign_in": true})
+        serde_json::json!({"identity_provider": {"label": "Northgate"}, "local_sign_in": true,
+            "forgotten_password": true})
     );
 }
 

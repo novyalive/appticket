@@ -49,6 +49,11 @@ impl Sender {
         })
     }
 
+    /// The mail domain of the address.
+    pub fn domain(&self) -> &str {
+        &self.domain
+    }
+
     /// A new, globally unique Message-ID (without angle brackets).
     pub fn new_message_id(&self) -> String {
         format!("{}@{}", Uuid::new_v4().simple(), self.domain)
@@ -121,7 +126,7 @@ pub fn transport(raw: &str, ca_file: Option<&PathBuf>) -> anyhow::Result<Transpo
     Ok(builder.build())
 }
 
-/// Sends what is due in the outbox every `interval`, forever. Sign-in links end by `clock`.
+/// Sends what is due in the outbox every `interval`, forever. The links sent by e-mail end by `clock`.
 pub async fn deliver(
     db: PgPool,
     transport: Transport,
@@ -147,6 +152,11 @@ pub async fn deliver(
 
 /// The server that mail goes through, which can be asked whether it is there.
 pub trait MailServer: AsyncTransport {
+    /// How long it is waited for, at most ([`ANSWERS_WITHIN`]).
+    fn answers_within(&self) -> Duration {
+        ANSWERS_WITHIN
+    }
+
     /// Whether it takes a connection, and the password if there is one: no message is sent.
     fn takes_the_password(&self) -> impl Future<Output = bool> + Send;
 }
@@ -164,6 +174,23 @@ impl MailServer for lettre::transport::stub::AsyncStubTransport {
     }
 }
 
+/// How long a mail server is waited for while it is given one e-mail or asked whether it takes the password, from
+/// the connection to its last answer: the time the transport is given is for the connection alone. Less than
+/// [`TAKEN_FOR`], so that no other core sends the e-mail meanwhile.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(120);
+
+/// The mail server took longer than [`ANSWERS_WITHIN`].
+#[derive(Debug)]
+struct TooSlow;
+
+impl std::fmt::Display for TooSlow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the mail server did not answer in time")
+    }
+}
+
+impl std::error::Error for TooSlow {}
+
 /// Why sending failed, as the record tells it.
 #[derive(Debug, Clone, Copy)]
 enum Failure {
@@ -179,6 +206,9 @@ enum Failure {
 }
 
 fn why_not_sent(error: &anyhow::Error) -> Failure {
+    if error.is::<TooSlow>() {
+        return Failure::Either(ConnectionFailure::NoAnswer.into());
+    }
     let Some(error) = error.downcast_ref::<lettre::transport::smtp::Error>() else {
         return Failure::NotMade;
     };
@@ -234,13 +264,14 @@ async fn note<T: MailServer>(
                 return Ok(());
             }
             // Each message once, however often it is tried: one address that the server does not take is no
-            // fault. Nor are those of sign-in links, which anybody can ask for.
+            // fault. Nor are those with a link, which anybody can ask for.
             let counts = first_attempt && queued.message_id.is_some();
             let why = Answered::MessagesRefused.into();
             (Answered::ServerRefused.into(), counts.then_some(why))
         }
     };
-    if !server.takes_the_password().await {
+    let takes_it = tokio::time::timeout(server.answers_within(), server.takes_the_password());
+    if !takes_it.await.unwrap_or(false) {
         faults::failed(db, clock, Attempted::MailServer, of_server).await;
         return Ok(());
     }
@@ -305,10 +336,12 @@ impl Look {
         if refused && self.last.is_some_and(too_soon) {
             return;
         }
-        let failure = match transport.test_connection().await {
-            Ok(true) => None,
-            Ok(false) => Some(ConnectionFailure::Closed.into()),
-            Err(error) => match why_not_sent(&error.into()) {
+        let answer = tokio::time::timeout(ANSWERS_WITHIN, transport.test_connection());
+        let failure = match answer.await {
+            Ok(Ok(true)) => None,
+            Ok(Ok(false)) => Some(ConnectionFailure::Closed.into()),
+            Err(_) => Some(ConnectionFailure::NoAnswer.into()),
+            Ok(Err(error)) => match why_not_sent(&error.into()) {
                 Failure::Server(why) | Failure::Either(why) => Some(why),
                 Failure::Refused | Failure::NotMade => Some(Answered::ServerRefused.into()),
             },
@@ -322,17 +355,154 @@ impl Look {
     }
 }
 
-/// The outbox's queues, each delivered the same way: one e-mail at a time in a transaction of its
-/// own, so that several cores can share them, with a failure tried again after a growing delay.
+/// The outbox's queues, each delivered the same way: one e-mail at a time, which the other cores pass by,
+/// with a failure tried again after a growing delay.
 #[derive(Debug, Clone, Copy)]
 enum Queue {
-    /// E-mail with links to sign in to the portal (`portal::send_link`). It is no message of any
-    /// ticket, and leaves the queue once sent, with its link's token in clear. It goes by the
-    /// core's clock, which sets when its link ends.
-    SignInLinks,
+    /// E-mail with a link of `Links`. It is no message of any ticket, and leaves the queue once sent,
+    /// with its link's token in clear. It goes by the core's clock, which sets when its link ends. Nothing is
+    /// held while it is sent: whoever voids its link, and removes it with that, holds the person it is for, and
+    /// maybe the settings of the installation, which must not wait for a mail server.
+    Links(Links),
     /// The tickets' outgoing messages, kept once sent. Each is due as soon as it is written, and
     /// tried again by the database's clock, which stamps when.
     Messages,
+}
+
+/// The links sent by e-mail, each kind with its own tables. Those of the links have the hash of the token and when
+/// it ends in common, and those of their e-mail are alike.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Links {
+    /// To sign in to the portal (`portal::send_link`).
+    ToPortal,
+    /// For an agent to choose a new password (`password_links::send`).
+    ToNewPassword,
+}
+
+impl Links {
+    const ALL: [Links; 2] = [Links::ToNewPassword, Links::ToPortal];
+
+    fn statements(self) -> OfLinks {
+        match self {
+            Links::ToPortal => of_links!(
+                "a sign-in link",
+                "portal_sign_in_links",
+                "portal_sign_in_mail"
+            ),
+            Links::ToNewPassword => of_links!(
+                "a link to choose a new password",
+                "agent_password_links",
+                "agent_password_mail"
+            ),
+        }
+    }
+}
+
+/// The statements on one kind of links and on their e-mail.
+struct OfLinks {
+    /// What the log calls one.
+    one: &'static str,
+    queue: &'static str,
+    /// Takes the first e-mail due at $2, tried less than $1 times, which is due again at $3 whatever becomes of it.
+    take: &'static str,
+    /// Removes the e-mail with the link $1.
+    sent: &'static str,
+    /// Puts off the e-mail with the link $1.
+    not_sent: &'static str,
+    /// Deletes the links that have ended by $1, with their e-mail.
+    forget_ended: &'static str,
+}
+
+macro_rules! of_links {
+    ($one:literal, $links:literal, $mail:literal) => {
+        OfLinks {
+            one: $one,
+            queue: concat!(
+                "INSERT INTO ",
+                $mail,
+                " (link_token_hash, from_address, from_name, to_address, subject, body_text, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)"
+            ),
+            take: concat!(
+                "UPDATE ",
+                $mail,
+                r#" SET next_attempt_at = $3
+                   WHERE link_token_hash = (
+                       SELECT m.link_token_hash FROM "#,
+                $mail,
+                " m JOIN ",
+                $links,
+                r#" l ON l.token_hash = m.link_token_hash
+                       WHERE l.ends_at > $2 AND m.send_attempts < $1
+                         AND coalesce(m.next_attempt_at, m.created_at) <= $2
+                       ORDER BY m.created_at
+                       LIMIT 1
+                       FOR UPDATE OF m SKIP LOCKED)
+                   RETURNING NULL::uuid AS message_id, link_token_hash, NULL::text AS rfc_message_id,
+                             NULL::text AS in_reply_to, '{}'::text[] AS "references", from_address,
+                             from_name, to_address, subject, body_text,
+                             '{}'::integer[] AS removed_passages, NULL::text AS portal_language,
+                             send_attempts"#
+            ),
+            sent: concat!("DELETE FROM ", $mail, " WHERE link_token_hash = $1"),
+            not_sent: concat!(
+                "UPDATE ",
+                $mail,
+                " SET send_attempts = $2, last_error = $3, next_attempt_at = $4
+                 WHERE link_token_hash = $1"
+            ),
+            forget_ended: concat!(
+                "DELETE FROM ",
+                $links,
+                " WHERE token_hash IN (SELECT token_hash FROM ",
+                $links,
+                " WHERE ends_at <= $1 LIMIT 1000 FOR UPDATE SKIP LOCKED)"
+            ),
+        }
+    };
+}
+use of_links;
+
+/// How long an e-mail with a link is left to the core that sends it, longer than the mail server is waited for
+/// ([`ANSWERS_WITHIN`]). One that the core did not get to send, as when it stops, is sent after that.
+const TAKEN_FOR: time::Duration = time::Duration::minutes(3);
+
+/// Queues in `tx` the e-mail that carries the link whose token has `token_hash`, kept there already, from
+/// `sender` to `to`, with the subject and the text of `mail`.
+pub(crate) async fn queue_link(
+    tx: &mut sqlx::PgConnection,
+    links: Links,
+    token_hash: &[u8],
+    sender: &Sender,
+    to: &str,
+    mail: (String, String),
+    now: OffsetDateTime,
+) -> sqlx::Result<()> {
+    let (subject, body) = mail;
+    sqlx::query(links.statements().queue)
+        .bind(token_hash)
+        .bind(&sender.address)
+        .bind(&sender.name)
+        .bind(to)
+        .bind(subject)
+        .bind(body)
+        .bind(now)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Deletes the links that have ended by `now`, with the e-mail that carried one if it is still queued, so that
+/// its token in clear goes too. A failure is only logged.
+pub async fn forget_ended_links(db: &PgPool, now: OffsetDateTime) {
+    for links in Links::ALL {
+        let OfLinks {
+            one, forget_ended, ..
+        } = links.statements();
+        if let Err(error) = sqlx::query(forget_ended).bind(now).execute(db).await {
+            tracing::warn!(%error, link = one, "deleting the links that have ended failed");
+        }
+    }
 }
 
 /// An e-mail waiting in a queue.
@@ -340,7 +510,7 @@ enum Queue {
 struct Queued {
     /// The ticket's message, in [`Queue::Messages`].
     message_id: Option<Uuid>,
-    /// The hash of the link's token, in [`Queue::SignInLinks`].
+    /// The hash of the link's token, in [`Queue::Links`].
     link_token_hash: Option<Vec<u8>>,
     rfc_message_id: Option<String>,
     in_reply_to: Option<String>,
@@ -358,35 +528,23 @@ struct Queued {
 }
 
 impl Queue {
-    /// The first e-mail due now, locked for this transaction and skipped by the others. An e-mail
-    /// with a sign-in link is due only while its link has not ended; once it has, it goes with its
-    /// link (`portal::forget_ended_links`).
+    /// The first e-mail due now, skipped by the others: a message is locked for this transaction, and an e-mail
+    /// with a link put off for as long as it takes to send it ([`TAKEN_FOR`]). That is due only while its link
+    /// has not ended; once it has, it goes with its link ([`forget_ended_links`]).
     async fn next(
         self,
         tx: &mut sqlx::PgConnection,
         clock: &crate::clock::Clock,
     ) -> sqlx::Result<Option<Queued>> {
         match self {
-            Queue::SignInLinks => {
-                sqlx::query_as(
-                    r#"SELECT NULL::uuid AS message_id, m.link_token_hash,
-                              NULL::text AS rfc_message_id, NULL::text AS in_reply_to,
-                              '{}'::text[] AS "references", m.from_address, m.from_name,
-                              m.to_address, m.subject, m.body_text,
-                              '{}'::integer[] AS removed_passages, NULL::text AS portal_language,
-                              m.send_attempts
-                       FROM portal_sign_in_mail m
-                       JOIN portal_sign_in_links l ON l.token_hash = m.link_token_hash
-                       WHERE l.ends_at > $2 AND m.send_attempts < $1
-                         AND coalesce(m.next_attempt_at, m.created_at) <= $2
-                       ORDER BY m.created_at
-                       LIMIT 1
-                       FOR UPDATE OF m SKIP LOCKED"#,
-                )
-                .bind(MAX_ATTEMPTS)
-                .bind(clock.now())
-                .fetch_optional(tx)
-                .await
+            Queue::Links(links) => {
+                let now = clock.now();
+                sqlx::query_as(links.statements().take)
+                    .bind(MAX_ATTEMPTS)
+                    .bind(now)
+                    .bind(now + TAKEN_FOR)
+                    .fetch_optional(tx)
+                    .await
             }
             Queue::Messages => {
                 sqlx::query_as(concat!(
@@ -422,8 +580,8 @@ impl Queue {
     /// Records that `queued` was sent.
     async fn sent(self, tx: &mut sqlx::PgConnection, queued: &Queued) -> sqlx::Result<()> {
         match self {
-            Queue::SignInLinks => {
-                sqlx::query("DELETE FROM portal_sign_in_mail WHERE link_token_hash = $1")
+            Queue::Links(links) => {
+                sqlx::query(links.statements().sent)
                     .bind(&queued.link_token_hash)
                     .execute(tx)
                     .await?
@@ -443,7 +601,7 @@ impl Queue {
     }
 
     /// Records that `queued` could not be sent, for the `attempts`th time, with `error`, to be
-    /// tried again after `delay`. Logs it: a message by its ID, an e-mail with a sign-in link by
+    /// tried again after `delay`. Logs it: a message by its ID, an e-mail with a link by
     /// the start of its token's hash, which names the link without giving the token. The mail server's
     /// refusal may quote the recipient's address, which stays out of the log only.
     async fn failed(
@@ -457,7 +615,7 @@ impl Queue {
         let delay = retry_delay(attempts);
         let logged = without_addresses(error);
         match self {
-            Queue::SignInLinks => {
+            Queue::Links(links) => {
                 let link: String = queued
                     .link_token_hash
                     .iter()
@@ -465,18 +623,15 @@ impl Queue {
                     .take(6)
                     .map(|byte| format!("{byte:02x}"))
                     .collect();
-                tracing::warn!(link = %link, attempts, error = %logged, "could not send a sign-in link");
-                sqlx::query(
-                    "UPDATE portal_sign_in_mail SET send_attempts = $2, last_error = $3,
-                            next_attempt_at = $4
-                     WHERE link_token_hash = $1",
-                )
-                .bind(&queued.link_token_hash)
-                .bind(attempts)
-                .bind(error)
-                .bind(clock.now() + delay)
-                .execute(tx)
-                .await?
+                let OfLinks { one, not_sent, .. } = links.statements();
+                tracing::warn!(link = %link, attempts, error = %logged, "could not send {one}");
+                sqlx::query(not_sent)
+                    .bind(&queued.link_token_hash)
+                    .bind(attempts)
+                    .bind(error)
+                    .bind(clock.now() + delay)
+                    .execute(tx)
+                    .await?
             }
             Queue::Messages => {
                 let message = queued.message_id.unwrap_or_default();
@@ -498,7 +653,7 @@ impl Queue {
     }
 }
 
-/// Sends everything due in the outbox: e-mail with sign-in links first, as their links end
+/// Sends everything due in the outbox: e-mail with a link first, as links end
 /// within minutes by `clock`, then the tickets' messages. Returns how many were sent; each that
 /// could not be is recorded in `status`.
 pub async fn deliver_due<T>(
@@ -512,13 +667,13 @@ where
     T::Error: std::error::Error + Send + Sync + 'static,
 {
     let mut sent = 0;
-    for queue in [Queue::SignInLinks, Queue::Messages] {
+    for queue in (Links::ALL.map(Queue::Links).into_iter()).chain([Queue::Messages]) {
         sent += deliver_queue(db, transport, queue, clock, status).await?;
     }
     Ok(sent)
 }
 
-/// Sends every e-mail due in `queue`, one transaction each.
+/// Sends every e-mail due in `queue`.
 async fn deliver_queue<T>(
     db: &PgPool,
     transport: &T,
@@ -536,16 +691,30 @@ where
         let Some(queued) = queue.next(&mut tx, clock).await? else {
             return Ok(sent);
         };
+        let held = match queue {
+            Queue::Links(_) => {
+                tx.commit().await?;
+                None
+            }
+            Queue::Messages => Some(tx),
+        };
         let outcome = match build(&queued) {
-            Ok(message) => transport
-                .send(message)
-                .await
-                .map(|_| ())
-                .map_err(anyhow::Error::from),
+            Ok(message) => {
+                match tokio::time::timeout(transport.answers_within(), transport.send(message))
+                    .await
+                {
+                    Ok(sent) => sent.map(drop).map_err(anyhow::Error::from),
+                    Err(_) => Err(TooSlow.into()),
+                }
+            }
             Err(error) => Err(error),
         };
         // What it says of the server, kept once the message's own transaction is over.
         let said = outcome.as_ref().copied().map_err(why_not_sent);
+        let mut tx = match held {
+            Some(tx) => tx,
+            None => db.begin().await?,
+        };
         match outcome {
             Ok(()) => {
                 queue.sent(&mut tx, &queued).await?;
@@ -602,7 +771,7 @@ fn build(queued: &Queued) -> anyhow::Result<Message> {
             .collect();
         builder = builder.references(chain.join(" "));
     }
-    // The core writes the e-mail with a sign-in link by itself, and says so (RFC 3834), so that
+    // The core writes the e-mail with a link by itself, and says so (RFC 3834), so that
     // other systems do not answer it. The tickets' messages are agents' words.
     if queued.link_token_hash.is_some() {
         builder = builder.raw_header(HeaderValue::new(

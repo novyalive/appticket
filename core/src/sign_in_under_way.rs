@@ -14,7 +14,7 @@ use crate::error::{Error, Result, rule};
 use crate::installation_key::InstallationKey;
 use crate::known_browsers::{self, Marks};
 use crate::passwords::{Owner, Turn};
-use crate::security_record::{self, Recording, SignInMethod, Written};
+use crate::security_record::{self, Recording, SignInMethod, What, Written};
 use crate::two_step_sign_in::{self, Asked};
 
 /// Name of the cookie that carries the token of a sign-in under way.
@@ -134,7 +134,7 @@ pub enum Try {
 /// Counts a try at a step of the sign-in under way that `token` opens, before the work it asks for. Each
 /// step does, whichever it is, once [`require_next`] has said that it is its turn. Only whoever has given
 /// the right password has a token to try with, and a change of the password forgets the tries
-/// (migration 0107): nobody else can keep the agent out.
+/// (migration 0107), unless it is chosen with a link: nobody else can keep the agent out.
 pub async fn count_try(db: &PgPool, token: &str, now: OffsetDateTime) -> sqlx::Result<Try> {
     let agent: Option<Uuid> = sqlx::query_scalar(
         "SELECT agent_id FROM agent_sign_ins_under_way WHERE token_hash = $1 AND began_at > $2",
@@ -175,33 +175,74 @@ pub async fn count_try(db: &PgPool, token: &str, now: OffsetDateTime) -> sqlx::R
     })
 }
 
-/// The agent whose sign-in under way `token` opens, with the e-mail address of their account, when `step` is the
-/// one that is next. Every step asks before it counts a try or a failure, so that one out of its turn is refused
+/// The tries at an agent's steps, from [`set_aside_tries`] to [`put_back_tries`].
+pub(crate) struct Tries {
+    since: OffsetDateTime,
+    tries: i32,
+}
+
+/// The tries counted for `agent`, whom `tx` holds, before their password changes, which forgets them
+/// (migration 0107). Nobody counts another until `tx` ends.
+pub(crate) async fn set_aside_tries(
+    tx: &mut PgConnection,
+    agent: Uuid,
+    now: OffsetDateTime,
+) -> sqlx::Result<Tries> {
+    // Also where there are none, so that there is a row to hold.
+    let (since, tries) = sqlx::query_as(
+        "INSERT INTO agent_sign_in_tries AS t (agent_id, since, tries) VALUES ($1, $2, 0)
+         ON CONFLICT (agent_id) DO UPDATE SET tries = t.tries
+         RETURNING since, tries",
+    )
+    .bind(agent)
+    .bind(now)
+    .fetch_one(tx)
+    .await?;
+    Ok(Tries { since, tries })
+}
+
+/// Counts for `agent` the tries set aside, now that their password has changed.
+pub(crate) async fn put_back_tries(
+    tx: &mut PgConnection,
+    agent: Uuid,
+    Tries { since, tries }: Tries,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO agent_sign_in_tries (agent_id, since, tries) SELECT $1, $2, $3 WHERE $3 > 0",
+    )
+    .bind(agent)
+    .bind(since)
+    .bind(tries)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// The agent whose sign-in under way `token` opens, when `step` is the one that is next. Every step asks before it counts a try or a failure, so that one out of its turn is refused
 /// and counts for nothing; [`hold`] asks again, as it does the step.
 pub async fn require_next(
     db: &PgPool,
     token: &str,
     step: SignInStep,
     now: OffsetDateTime,
-) -> Result<(Uuid, String)> {
+) -> Result<Uuid> {
     let mut db = db.acquire().await?;
-    let found: Option<(Uuid, String, OffsetDateTime, bool)> = sqlx::query_as(
-        "SELECT a.id, a.email, u.began_at, u.code_given
-         FROM agent_sign_ins_under_way u JOIN agents a ON a.id = u.agent_id
-         WHERE u.token_hash = $1 AND u.began_at > $2",
+    let found: Option<(Uuid, OffsetDateTime, bool)> = sqlx::query_as(
+        "SELECT agent_id, began_at, code_given FROM agent_sign_ins_under_way
+         WHERE token_hash = $1 AND began_at > $2",
     )
     .bind(token_hash(token))
     .bind(now - LASTS)
     .fetch_optional(&mut *db)
     .await?;
-    let (agent, account, began_at, code_given) = found.ok_or(Error::SessionEnded)?;
+    let (agent, began_at, code_given) = found.ok_or(Error::SessionEnded)?;
     let progress = Progress {
         began_at,
         code_given,
     };
     let next = next_step(&mut db, agent, progress).await?;
     its_turn(next, step)?;
-    Ok((agent, account))
+    Ok(agent)
 }
 
 /// Refuses `step` unless it is the one that is `next`.
@@ -284,7 +325,7 @@ pub async fn give_code(
     code: &str,
     now: OffsetDateTime,
 ) -> Result<Option<CodeTaken>> {
-    let (agent, _) = require_next(db, token, SignInStep::GiveCode, now).await?;
+    let agent = require_next(db, token, SignInStep::GiveCode, now).await?;
     let mut tx = db.begin().await?;
     let held = hold(&mut tx, agent, token, SignInStep::GiveCode, now).await?;
     let taken = {
@@ -317,8 +358,7 @@ pub async fn give_code(
 /// What choosing a password came to.
 pub struct Chosen {
     pub sign_in: SignIn,
-    /// The e-mail address of the agent's account.
-    pub account: String,
+    pub agent: Uuid,
 }
 
 /// Replaces the password given to the agent whose sign-in under way `token` opens with `new`, which the
@@ -363,15 +403,13 @@ pub async fn choose_password(
     let changed = {
         let by = &recording.by.as_agent(agent);
         let recording = Recording { by, ..recording };
-        agents::keep_chosen_password(&mut tx, recording, agent, &hash, None).await?
+        let what = What::AgentPasswordChanged;
+        agents::keep_chosen_password(&mut tx, recording, agent, &hash, what, None).await?
     };
     let (sign_in, signed_in) = go_on(&mut tx, recording, agent, marks, held.progress, now).await?;
     tx.commit().await?;
     security_record::log(std::iter::once(changed).chain(signed_in));
-    Ok(Chosen {
-        sign_in,
-        account: email,
-    })
+    Ok(Chosen { sign_in, agent })
 }
 
 /// Ends the sign-in under way that `token` opens, when whoever began it leaves it.

@@ -570,7 +570,7 @@ async fn an_e_mail_unsent_goes_with_its_link(db: PgPool) {
     let working = AsyncStubTransport::new_ok();
     let sent = crate::outbound::deliver_due(&db, &working, clock, None).await;
     assert_eq!(sent.unwrap(), 0);
-    crate::portal::forget_ended_links(&db, clock.now()).await;
+    crate::outbound::forget_ended_links(&db, clock.now()).await;
     assert!(queued_mail(&db, "ada@brightfield.test").await.is_empty());
 }
 
@@ -1374,15 +1374,14 @@ async fn an_overlong_address_is_answered_and_counted_as_any_other(db: PgPool) {
     assert!(!logs.contains("failed"), "{logs}");
 }
 
-/// The answer does not wait for the link: an e-mail of an earlier link being sent, which holds its
-/// row in the queue, holds back the new link but not the answer.
+/// The answer does not wait for the link: whoever holds the e-mail of an earlier link in the queue holds
+/// back the new link but not the answer.
 #[sqlx::test]
 async fn the_answer_does_not_wait_for_the_link(db: PgPool) {
     ada(&db).await;
     let state = AppState::for_tests(&db);
     ask_link_from(&state, "203.0.113.7", &[], "ada@brightfield.test").await;
     let first = last_link(&db, "ada@brightfield.test").await;
-    // The outbox holds the e-mail's row while it sends it.
     let mut sending = db.begin().await.unwrap();
     sqlx::query("SELECT 1 FROM portal_sign_in_mail FOR UPDATE")
         .execute(&mut *sending)
@@ -1394,7 +1393,7 @@ async fn the_answer_does_not_wait_for_the_link(db: PgPool) {
     // Only a failing test waits: the answer of a passing one comes at once.
     let (status, _, _) = tokio::time::timeout(std::time::Duration::from_secs(30), asked)
         .await
-        .expect("the answer waited for the e-mail being sent");
+        .expect("the answer waited for the e-mail of the link before");
     assert_eq!(status, StatusCode::ACCEPTED);
     sending.commit().await.unwrap();
     state.settle().await;

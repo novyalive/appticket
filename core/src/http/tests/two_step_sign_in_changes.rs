@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::known_browser::{Browser, another_address};
 use super::own_password::{ADA, ADAS_PASSWORD, add_ada};
-use super::security_record::{OFFICE, all_entries, refuse_entries, told};
+use super::security_record::{OFFICE, all_entries, identity, refuse_entries, told};
 use super::security_record_commands::{printed, run};
 use super::sign_in_under_way::{CHOSEN, GIVEN};
 use super::two_step_sign_in::{
@@ -332,6 +332,214 @@ async fn a_change_begun_clears_no_failures(db: PgPool) {
         assert_eq!(guesses().await, StatusCode::FORBIDDEN, "{n}");
     }
     assert_eq!(guesses().await, StatusCode::TOO_MANY_REQUESTS);
+}
+
+impl Browser {
+    /// Gives wrong codes for a change, as many as `times`.
+    async fn asks_wrongly(&self, times: usize) {
+        for change in CHANGES.iter().cycle().take(times) {
+            assert_wrong(self.asks(change, "000000").await, change);
+        }
+    }
+
+    async fn puts(&self, uri: &str, body: Value) -> StatusCode {
+        self.sends(&another_address(), "PUT", uri, body).await.0
+    }
+
+    /// Past the limit no code is looked at, a right one neither.
+    async fn is_refused_a_change(&self, right: &str) {
+        for code in ["000000", right] {
+            let (status, _) = self.asks(REMOVAL, code).await;
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        }
+    }
+}
+
+/// The right current password clears the wrong ones and no wrong codes: whoever has a session and the password
+/// tries no more codes by changing it, in a known browser or in another.
+#[sqlx::test]
+async fn the_current_password_clears_no_wrong_codes(db: PgPool) {
+    let (state, ada) = core_with_ada(&db).await;
+    let (_, recovery) = ada.sets_up(&state).await;
+    let change = async |current: &str, new: &str| {
+        let body = json!({"current_password": current, "new_password": new});
+        ada.puts("/api/session/password", body).await
+    };
+    let other = "a blue boat on the lake";
+    for (current, new) in [(ADAS_PASSWORD, CHOSEN), (CHOSEN, other)] {
+        ada.asks_wrongly(5).await;
+        for _ in 0..3 {
+            assert_eq!(change("a guess", new).await, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(change(current, new).await, StatusCode::NO_CONTENT);
+        ada.asks_wrongly(4).await;
+        ada.is_refused_a_change(&recovery[0]).await;
+        if new == CHOSEN {
+            ada.is_known_no_more();
+        }
+    }
+    a_window_later(&state);
+    assert!(ada.asks(REMOVAL, &recovery[0]).await.0.is_success());
+}
+
+/// So it is for the e-mail address, which the agent's wrong passwords are counted for: the wrong codes are the agent's,
+/// whichever they have, those of each browser.
+#[sqlx::test]
+async fn another_e_mail_address_clears_no_wrong_codes(db: PgPool) {
+    let (state, ada, me) = who_manages_agents(&db).await;
+    let (_, recovery) = ada.sets_up(&state).await;
+    let elsewhere = Browser::new(&state);
+    elsewhere.signs_in_with(&recovery[1]).await;
+    elsewhere.is_known_no_more();
+    for browser in [&ada, &elsewhere] {
+        browser.asks_wrongly(5).await;
+    }
+    for (email, current, answer) in [
+        ("ada.reed@northgate.test", "a guess", StatusCode::FORBIDDEN),
+        (
+            "ada.reed@northgate.test",
+            ADAS_PASSWORD,
+            StatusCode::NO_CONTENT,
+        ),
+        (
+            "ada.moss@northgate.test",
+            ADAS_PASSWORD,
+            StatusCode::NO_CONTENT,
+        ),
+    ] {
+        let body = json!({"email": email, "name": "Ada", "current_password": current});
+        assert_eq!(ada.puts(&me, body).await, answer, "{email}");
+    }
+    for browser in [&ada, &elsewhere] {
+        browser.asks_wrongly(4).await;
+        browser.is_refused_a_change(&recovery[0]).await;
+    }
+}
+
+/// A core with Ada, who manages agents, and the browser she is signed in with: how her e-mail address changes, by
+/// her own hand with her password.
+async fn who_manages_agents(db: &PgPool) -> (AppState, Browser, String) {
+    let (state, ada) = core_with_ada(db).await;
+    sqlx::query("UPDATE agents SET role_id = (SELECT id FROM roles WHERE is_administrator)")
+        .execute(db)
+        .await
+        .unwrap();
+    let edit = format!("/api/admin/agents/{}", id_of(db, ADA).await);
+    (state, ada, edit)
+}
+
+fn with_address(email: &str) -> Value {
+    json!({"email": email, "name": "Ada", "current_password": ADAS_PASSWORD})
+}
+
+/// A code is counted for the agent from when it comes: those of a sign-in under way that wait while the agent's
+/// address changes, and changes again, are in the same count as those before and after.
+#[sqlx::test]
+async fn codes_that_wait_while_the_address_changes_count_for_the_agent(db: PgPool) {
+    let (state, ada, edit) = who_manages_agents(&db).await;
+    let (_, recovery) = ada.sets_up(&state).await;
+    let elsewhere = Browser::new(&state);
+    elsewhere.is_asked_for_a_code(ADA, ADAS_PASSWORD).await;
+    for _ in 0..3 {
+        assert_wrong(elsewhere.gives("000000").await, "before");
+    }
+
+    // Each code waits for the tries, once it is counted.
+    let mut held = db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE agent_sign_in_tries IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let waiting = futures_util::future::join_all((0..2).map(|_| elsewhere.gives("000000")));
+    let changes = async {
+        let counted = async || -> i64 {
+            sqlx::query_scalar("SELECT count(*) FROM sign_in_failures")
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        };
+        while counted().await < 5 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for email in ["ada.reed@northgate.test", "ada.moss@northgate.test"] {
+            let changed = ada.puts(&edit, with_address(email)).await;
+            assert_eq!(changed, StatusCode::NO_CONTENT, "{email}");
+        }
+        held.rollback().await.unwrap();
+    };
+    let both = async { tokio::join!(waiting, changes) };
+    let (waited, ()) = tokio::time::timeout(Duration::from_secs(60), both)
+        .await
+        .expect("the codes did not end in time");
+    for answer in waited {
+        assert_wrong(answer, "waiting");
+    }
+    for _ in 0..4 {
+        assert_wrong(elsewhere.gives("000000").await, "after");
+    }
+    let (status, _) = elsewhere.gives(&recovery[0]).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    Browser::new(&state)
+        .is_refused("ada.moss@northgate.test")
+        .await;
+}
+
+/// So it is whoever changes the address: a colleague, or the identity provider at a sign-in.
+#[sqlx::test]
+async fn an_address_changed_by_another_hand_clears_no_wrong_codes(db: PgPool) {
+    let api = Client::new(&db).await;
+    add_ada(&db).await;
+    let state = &api.state;
+    let ada = Browser::known(state, ADA, ADAS_PASSWORD).await;
+    let (_, recovery) = ada.sets_up(state).await;
+    let edit = format!("/api/admin/agents/{}", id_of(&db, ADA).await);
+    for by_the_provider in [false, true] {
+        ada.asks_wrongly(5).await;
+        if by_the_provider {
+            let by = crate::actor::Actor::core_on_request(OFFICE.parse().unwrap());
+            let linked = identity("sub-ada", "ada.reed@northgate.test", true);
+            let now = state.session_limits.now();
+            crate::identities::sign_in(&db, state.recording(&by), &linked, now)
+                .await
+                .unwrap()
+                .unwrap();
+            let moved = identity("sub-ada", "ada.moss@northgate.test", true);
+            crate::identities::sign_in(&db, state.recording(&by), &moved, now)
+                .await
+                .unwrap()
+                .unwrap();
+        } else {
+            let body = json!({"email": "ada.reed@northgate.test", "name": "Ada"});
+            api.does("PUT", &edit, body, StatusCode::NO_CONTENT).await;
+        }
+        ada.asks_wrongly(4).await;
+        ada.is_refused_a_change(&recovery[0]).await;
+        a_window_later(state);
+    }
+}
+
+/// The address keeps its own count: wrong passwords stay with the one they were typed for, whoever has it, and hold
+/// back who takes it; the wrong codes leave nothing with the one before.
+#[sqlx::test]
+async fn the_wrong_passwords_of_an_address_stay_with_it(db: PgPool) {
+    let (state, ada, edit) = who_manages_agents(&db).await;
+    let (_, recovery) = ada.sets_up(&state).await;
+    ada.is_known_no_more();
+    let taken = "ada.reed@northgate.test";
+    let guess = async |email: &str| Browser::new(&state).tries(email, "a guess").await;
+    for _ in 0..4 {
+        assert_eq!(guess(taken).await, StatusCode::UNAUTHORIZED);
+    }
+    ada.asks_wrongly(3).await;
+    let changed = ada.puts(&edit, with_address(taken)).await;
+    assert_eq!(changed, StatusCode::NO_CONTENT);
+    ada.asks_wrongly(2).await;
+    ada.is_refused_a_change(&recovery[0]).await;
+    assert_eq!(guess(taken).await, StatusCode::TOO_MANY_REQUESTS);
+    for _ in 0..9 {
+        assert_eq!(guess(ADA).await, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(guess(ADA).await, StatusCode::TOO_MANY_REQUESTS);
 }
 
 /// They count from the address as well, over several accounts.

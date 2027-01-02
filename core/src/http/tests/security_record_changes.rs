@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::customer_access::agent_named;
 use super::own_password::{ADA, ADAS_PASSWORD, add_ada, another_session};
+use super::password_links::with_a_password_link;
 use super::security_record::{
     OFFICE, all_entries, go_away_while_it_waits, identity, refuse_entries, told,
 };
@@ -26,7 +27,10 @@ use crate::testing;
 const ISSUER: &str = "https://login.example.com/realms/staff";
 
 /// Signs in through the identity provider from the office, as the return from it does.
-async fn through_the_provider(api: &Client, identity: &Identity) -> Result<String, Refusal> {
+pub(super) async fn through_the_provider(
+    api: &Client,
+    identity: &Identity,
+) -> Result<String, Refusal> {
     let by = Actor::core_on_request(OFFICE.parse().unwrap());
     let now = crate::auth::tests::now();
     crate::identities::sign_in(&api.state.db, api.state.recording(&by), identity, now)
@@ -70,6 +74,11 @@ const WITHOUT_ENTRY: &[(&str, &[&str])] = &[
     (
         "leaving a sign-in before its last step: nobody was signed in",
         &["DELETE /api/session/under-way"],
+    ),
+    (
+        "asking for a link to choose a new password: the entry, of a link sent and not of one asked for, comes \
+         after the answer, as `password_links` tests",
+        &["POST /api/session/password-link"],
     ),
     (
         "what comes before an app or recovery codes take effect: nothing asks for them yet, and a recovery code \
@@ -417,6 +426,8 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
     let (dora, asked, recovery_code) = asked_for_a_code(&api, "dora@northgate.test").await;
     let moving = moving_to_another_app(&api, "elsa@northgate.test").await;
     let making = with_recovery_codes_made(&api, "finn@northgate.test").await;
+    let (mara, link) = with_a_password_link(&api.state, "mara@northgate.test").await;
+    let nobody = Client::anonymous(api.state.clone());
     // Linked, she is not edited by hand.
     let bo = agent_named(&db, "bo@northgate.test", "Bo").await;
     let brightfield = testing::customer(&db, "Brightfield").await;
@@ -597,6 +608,15 @@ async fn every_route_leaves_an_entry_or_is_listed_as_needing_none(db: PgPool) {
             None,
             &["agent.two_step_reset"],
         )),
+        once(Change {
+            by: Some((&nobody, mara)),
+            ..change(
+                "PUT /api/session/password-link/password",
+                "/api/session/password-link/password".to_owned(),
+                Some(json!({"token": link, "new_password": "a green ladder over the river"})),
+                &["agent.password_chosen_with_link"],
+            )
+        }),
         once(change(
             "POST /api/admin/agents/{id}/password",
             of(ada, "/password"),

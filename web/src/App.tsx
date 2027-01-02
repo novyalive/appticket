@@ -29,11 +29,13 @@ import { ChoosePassword } from './ChoosePassword'
 import { CustomerPage, Customers } from './Customers'
 import type { FindOpen } from './Find'
 import type { Action } from './findRules'
+import { AskPasswordLink, NewPasswordFromLink } from './ForgottenPassword'
 import { GiveCode, RecoveryCodeUsed } from './GiveCode'
 import { useI18n } from './i18n/context'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
 import { Import } from './Import'
 import { Inbox } from './Inbox'
+import { dropFromAddress, tokenIn } from './linkToken'
 import { isNarrow } from './narrow'
 import { PageHeadSlot } from './pageHeadSlot'
 import {
@@ -45,6 +47,7 @@ import {
   ticketHref,
   ticketQuery,
   ticketsHref,
+  useHash,
   useRoute,
   type TicketFilters,
 } from './route'
@@ -58,6 +61,7 @@ import { Statistics } from './Statistics'
 import { chooseTheme, otherTheme } from './theme'
 import { ThemeSwitcher } from './ThemeSwitcher'
 import { Toasts } from './Toast'
+import { useToast } from './toastContext'
 import { RequesterPage } from './Requester'
 import { useLoad } from './useAction'
 import { useKeyboardPlace } from './useKeyboardPlace'
@@ -65,6 +69,9 @@ import { usePoll } from './usePoll'
 import { useSignOut } from './useSignOut'
 import { useUndo } from './useUndo'
 import { WaitingButton } from './WaitingButton'
+
+/** What the link to choose a new password opens. */
+const passwordLink = '#/new-password/'
 
 function App() {
   // undefined: still asking the core; null: nobody signed in.
@@ -74,8 +81,25 @@ function App() {
   // The core refused the session: it ended on its own, or was ended, as when the agent was
   // deactivated; the deadlines say which.
   const { ended, signedOut, left, began, noteDeadlines } = useSessionEnd(setAgent)
+  // A link to choose a new password shows its page first, whoever is signed in. Read while the address still
+  // has it: React may call this twice, which reads the same.
+  const [passwordToken, setPasswordToken] = useState(() => tokenIn(passwordLink, window.location.hash))
+  // What that page was left for.
+  const [fromLink, setFromLink] = useState<FromPasswordLink | null>(null)
+  const hash = useHash()
+  // A link opened in a tab the help desk is already in changes only the part after the #.
+  const [lastHash, setLastHash] = useState(hash)
+  if (hash !== lastHash) {
+    setLastHash(hash)
+    const opened = tokenIn(passwordLink, hash)
+    if (opened !== null) setPasswordToken(opened)
+  }
+  useEffect(() => { dropFromAddress(passwordLink) }, [hash])
 
+  // Whether someone is signed in, asked once, and not before a link's page is done with.
+  const toAsk = passwordToken === null && agent === undefined
   useEffect(() => {
+    if (!toAsk) return
     currentAgent().then((signedIn) => {
       if (signedIn) {
         returnToWhereSignInStarted()
@@ -83,13 +107,32 @@ function App() {
       }
       setAgent(signedIn)
     }, () => setUnreachable(true))
-  }, [])
+  }, [toAsk])
 
   const signedIn = useCallback((again: Agent) => {
     began()
+    setFromLink(null)
     setAgent(again)
   }, [began])
 
+  const saidOfLink = useCallback(() => setFromLink(null), [])
+
+  if (passwordToken !== null) {
+    const leave = (why: FromPasswordLink) => {
+      setPasswordToken(null)
+      setFromLink(why)
+      left()
+    }
+    return (
+      <NewPasswordFromLink key={passwordToken} token={passwordToken}
+        // The sessions of whose password it is have ended; somebody else may be signed in here.
+        onChosen={() => {
+          leave('chosen')
+          setAgent(undefined)
+        }}
+        onAskAgain={() => leave('askAgain')} onBack={() => setPasswordToken(null)} />
+    )
+  }
   // In the sign-in page's panel, as every page before signing in.
   if (unreachable) {
     return (
@@ -106,14 +149,26 @@ function App() {
     )
   }
   if (agent === undefined) return null
-  if (agent === null) return <SignIn ended={ended} onSignedIn={signedIn} />
+  if (agent === null) return <SignIn ended={ended} fromLink={fromLink} onSignedIn={signedIn} />
   // The toasts go with the desk: none about a ticket is left on, or comes to, the
   // sign-in page, and whoever signs in next is not offered to undo what another did.
   return (
     <Toasts>
+      {fromLink === 'chosen' && <NewPasswordSaved onSaid={saidOfLink} />}
       <Desk agent={agent} onAgent={setAgent} onSignedOut={signedOut} onLeft={left} onDeadlines={noteDeadlines} />
     </Toasts>
   )
+}
+
+/** Says to an agent who is signed in that the password chosen with a link, another agent's, is saved. */
+function NewPasswordSaved({ onSaid }: { onSaid: () => void }) {
+  const { t } = useI18n()
+  const toast = useToast()
+  useEffect(() => {
+    toast({ message: t('forgottenPassword.saved') })
+    onSaid()
+  }, [toast, t, onSaid])
+  return null
 }
 
 /**
@@ -173,6 +228,9 @@ function dropProviderErrorFromAddress() {
   window.history.replaceState(null, '', window.location.pathname + (query ? `?${query}` : '') + window.location.hash)
 }
 
+/** The page of a link chose the new password, or its link had ended and another is asked for. */
+type FromPasswordLink = 'chosen' | 'askAgain'
+
 type SignInOptions = Awaited<ReturnType<typeof signInOptions>>
 
 /** Why the session ended, as the sign-in page says it. */
@@ -188,7 +246,11 @@ const startsAgainMessages = {
   choose_password: 'signIn.startsAgain.endedChoosing',
 } as const
 
-function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (agent: Agent) => void }) {
+function SignIn({ ended, fromLink, onSignedIn }: {
+  ended: EndReason | null
+  fromLink: FromPasswordLink | null
+  onSignedIn: (agent: Agent) => void
+}) {
   const { t } = useI18n()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -201,7 +263,12 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
   const recoveryCode = useRef<{ left: number; keyWorks: boolean } | null>(null)
   const [usedRecoveryCode, setUsedRecoveryCode] = useState<{ agent: Agent; left: number; keyWorks: boolean } | null>(null)
   // Why a sign-in with a step left starts again: the page was left, or the core ended it at that step.
-  const [startsAgain, setStartsAgain] = useState<keyof typeof startsAgainMessages | null>(() => stepWasLeft() ? 'left' : null)
+  const [startsAgain, setStartsAgain] = useState<keyof typeof startsAgainMessages | null>(() => !fromLink && stepWasLeft() ? 'left' : null)
+  // Asking for a link to choose a new password, in place of signing in.
+  const [forgotten, setForgotten] = useState(fromLink === 'askAgain')
+  // Said until the agent tries to sign in, or asks for a link.
+  const [chosen, setChosen] = useState(fromLink === 'chosen')
+  const emailField = useRef<HTMLInputElement>(null)
   const passwordField = useRef<HTMLInputElement>(null)
   // Read while the address still has it: React may call this twice, which reads the same.
   const [providerError] = useState(providerErrorInAddress)
@@ -252,12 +319,21 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
     hadStep.current = step !== null
   }, [step])
 
+  // The page of the link had the keyboard, and is gone: it goes on with the e-mail.
+  const toEmail = useRef(chosen)
+  useEffect(() => {
+    if (!localSignIn || !toEmail.current) return
+    toEmail.current = false
+    if (document.activeElement === document.body) emailField.current?.focus()
+  }, [localSignIn])
+
   async function submit(event: FormEvent) {
     event.preventDefault()
     const from = document.activeElement
     setBusy(true)
     setFailed(null)
     setStartsAgain(null)
+    setChosen(false)
     try {
       const outcome = await signIn(email, password)
       if (outcome !== 'wrong' && outcome !== 'tooManyFailures' && outcome !== 'localSignInOff') {
@@ -302,10 +378,25 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
     )
   }
 
+  if (forgotten) {
+    return (
+      <AskPasswordLink email={email} onEmail={setEmail} onBack={() => {
+        const from = document.activeElement
+        setForgotten(false)
+        // It may have been refused since the page asked: it now offers what is left.
+        void askOptions()
+        if (from) placeKeyboard(from, `${id}-email`, `${id}-provider`)
+        // The page of a link comes first whoever is signed in: they go back to their desk.
+        if (fromLink === 'askAgain') void enter().catch(() => undefined)
+      }} />
+    )
+  }
+
   return (
     <main className="center">
       <form className="sign-in" onSubmit={submit}>
         <h1>{t('app.title')}</h1>
+        {chosen && <p className="notice" role="status">{t('forgottenPassword.chosen')}</p>}
         {ended && !providerError && !startsAgain && <p className="notice" role="status">{t(endedMessages[ended])}</p>}
         {providerError && <p className="error" role="alert">{t(providerErrors[providerError])}</p>}
         {startsAgain && !providerError && <p className="notice" role="alert">{t(startsAgainMessages[startsAgain])}</p>}
@@ -325,7 +416,7 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
           <>
             <label>
               {t('signIn.email')}
-              <input type="email" autoComplete="username" required value={email}
+              <input id={`${id}-email`} ref={emailField} type="email" autoComplete="username" required value={email}
                 onChange={(e) => setEmail(e.target.value)} />
             </label>
             <label>
@@ -345,6 +436,15 @@ function SignIn({ ended, onSignedIn }: { ended: EndReason | null; onSignedIn: (a
           </p>
         )}
         {localSignIn && <WaitingButton type="submit" busy={busy}>{t('signIn.submit')}</WaitingButton>}
+        {localSignIn && options?.forgotten_password && (
+          <button type="button" className="quiet" onClick={() => {
+            setFailed(null)
+            setStartsAgain(null)
+            setChosen(false)
+            setPassword('')
+            setForgotten(true)
+          }}>{t('forgottenPassword.offer')}</button>
+        )}
         <div className="preferences">
           <LanguageSwitcher />
           <ThemeSwitcher />

@@ -311,6 +311,8 @@ const TELLS_NOTHING: &[(&str, &Columns)] = &[
                 "agent_new_recovery_codes",
                 &["session_token_hash", "code_hashes", "given_code_hash"],
             ),
+            ("agent_password_links", &["token_hash"]),
+            ("agent_password_mail", &["link_token_hash"]),
             ("agent_recovery_codes", &["code_hash"]),
             ("agent_sign_in_methods", &["method", "app_key"]),
             ("agent_sign_ins_under_way", &["token_hash"]),
@@ -327,19 +329,30 @@ const TELLS_NOTHING: &[(&str, &Columns)] = &[
     (
         "what the help desk calls itself in the e-mails it sends, and the subject of those with a link, which \
          the product writes",
-        &[(
-            "portal_sign_in_mail",
-            &["from_address", "from_name", "subject"],
-        )],
+        &[
+            (
+                "agent_password_mail",
+                &["from_address", "from_name", "subject"],
+            ),
+            (
+                "portal_sign_in_mail",
+                &["from_address", "from_name", "subject"],
+            ),
+        ],
     ),
     (
         "the text of an announcement, which stays as it was sent to everybody",
         &[("announcements", &["subject", "body"])],
     ),
     (
-        "a value derived from the installation's key, and the help desk's own agents, roles, settings and lists",
+        "a value derived from the installation's key, and the help desk's own agents, with the e-mail that takes a \
+         link to one of them, roles, settings and lists",
         &[
             ("agent_identities", &["issuer", "subject"]),
+            (
+                "agent_password_mail",
+                &["to_address", "body_text", "last_error"],
+            ),
             ("agent_sessions", &["token_hash", "id_token"]),
             ("agents", &["email", "name", "password_hash"]),
             ("asset_kinds", &["name", "icon"]),
@@ -1125,4 +1138,27 @@ async fn an_announcement_changes_in_no_other_way(db: PgPool) {
     assert_eq!(of(&after, "Bo"), of(&before, "Bo"));
     assert!(of(&before, NAME).is_some() && of(&after, NAME).is_none());
     assert_eq!(after["recipients"].as_array().unwrap().len(), 2);
+}
+
+/// What was counted when somebody typed a requester's address on the agents' page goes with the rest, though only
+/// a hash of it was kept.
+#[sqlx::test]
+async fn a_link_asked_for_with_their_address_is_forgotten(db: PgPool) {
+    let desk = Desk::new(&db).await;
+    for email in [ADA, BO] {
+        let asked = json!({"email": email, "language": "en"});
+        let accepted = StatusCode::ACCEPTED;
+        desk.marco
+            .does("POST", "/api/session/password-link", asked, accepted)
+            .await;
+    }
+    let counted = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM sign_in_failures WHERE account LIKE 'sha256:%'")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(counted().await, 2);
+    desk.anonymises_ada().await;
+    assert_eq!(counted().await, 1, "Bo's stays");
 }

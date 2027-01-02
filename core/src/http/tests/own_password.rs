@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::known_browser::{Browser, another_address};
 use super::{Client, assert_refused, sign_in_from};
 use crate::testing;
 
@@ -339,4 +340,88 @@ async fn change_while(
     .await
     .expect("the requests did not end in time");
     (first, changed)
+}
+
+/// A change of one's own e-mail, which a link to choose another password is sent to, takes the current password as
+/// a change of the password does. The name takes none, nor does another agent's e-mail, nor one's own without a
+/// local password.
+#[sqlx::test]
+async fn an_agent_gives_the_current_password_to_change_their_own_e_mail(db: PgPool) {
+    let api = Client::new(&db).await;
+    let of = |agent: Uuid| format!("/api/admin/agents/{agent}");
+    let (me, no_content) = (of(api.agent), StatusCode::NO_CONTENT);
+    let own = async || api.get("/api/session").await["email"].clone();
+    let other = "marco.lenti@northgate.test";
+
+    let name = json!({"email": " Marco@Northgate.test", "name": "Marco Lenti"});
+    api.does("PUT", &me, name, no_content).await;
+    let without = json!({"email": other, "name": "Marco Lenti"});
+    let refused = api.does("PUT", &me, without, StatusCode::CONFLICT).await;
+    assert_eq!(refused["code"], "current_password_needed");
+    let mut details = json!({"email": other, "name": "Marco", "current_password": "guess"});
+    let wrong = api.call("PUT", &me, Some(details.clone())).await;
+    assert_eq!(wrong, (StatusCode::FORBIDDEN, wrong_current()));
+    assert_eq!(own().await, MARCO);
+    details["current_password"] = json!("pw");
+    api.does("PUT", &me, details, no_content).await;
+    assert_eq!(own().await, other);
+
+    let ada = add_ada(&db).await;
+    let edited = json!({"email": "ada.reed@northgate.test", "name": "Ada"});
+    api.does("PUT", &of(ada), edited, no_content).await;
+
+    sqlx::query("UPDATE agents SET password_hash = NULL WHERE id = $1")
+        .bind(api.agent)
+        .execute(&db)
+        .await
+        .unwrap();
+    let session = crate::auth::tests::open_session(
+        &db,
+        api.agent,
+        crate::auth::OpenedWith::OpenIdConnect,
+        crate::auth::tests::now(),
+    );
+    let cookie = format!("{}={}", crate::auth::SESSION_COOKIE, session.await.unwrap());
+    let edited = json!({"email": MARCO, "name": "Marco"});
+    Client::with_cookie(api.state.clone(), &cookie)
+        .does("PUT", &me, edited, no_content)
+        .await;
+}
+
+/// In whichever browser they are given they count with those not known, which no cookie tells them from there.
+#[sqlx::test]
+async fn wrong_passwords_given_to_change_the_e_mail_count_with_the_unknown_browsers(db: PgPool) {
+    let api = Client::new(&db).await;
+    let known = Browser::known(&api.state, MARCO, "pw").await;
+    let me = format!("/api/admin/agents/{}", api.agent);
+    let edit = async || {
+        let body =
+            json!({"email": "lenti@northgate.test", "name": "Marco", "current_password": "guess"});
+        known.sends(&another_address(), "PUT", &me, body).await.0
+    };
+    for _ in 0..9 {
+        assert_eq!(edit().await, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(edit().await, StatusCode::TOO_MANY_REQUESTS);
+    Browser::new(&api.state).is_refused(MARCO).await;
+    known.signs_in(MARCO, "pw").await;
+}
+
+/// The wrong ones given for it are failed sign-ins of the account, in one count with the others: past the limit
+/// the right one is refused too.
+#[sqlx::test]
+async fn wrong_passwords_given_to_change_the_e_mail_count_as_failed_sign_ins(db: PgPool) {
+    let api = Client::new(&db).await;
+    let me = format!("/api/admin/agents/{}", api.agent);
+    let edit = async |current: &str| {
+        let body = json!({"email": "lenti@northgate.test", "name": "Marco",
+            "current_password": current});
+        api.call("PUT", &me, Some(body)).await.0
+    };
+    for _ in 0..8 {
+        assert_eq!(edit("guess").await, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(change(&api, "guess", NEW).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(edit("pw").await, StatusCode::TOO_MANY_REQUESTS);
+    assert_refused(&sign_in_from(&api.state, "198.51.100.4", &[], MARCO, "pw").await);
 }

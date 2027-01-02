@@ -34,6 +34,9 @@ pub enum Error {
     Sla(SlaRefused),
     /// The password set for an agent is not one the rule takes: a rule as `Rule`, with a code in the API.
     Password(PasswordRefused),
+    /// An agent changes their own e-mail address without giving their current password: a rule as `Rule`, with a
+    /// code in the API.
+    CurrentPasswordNeeded,
     /// Two-step sign-in is not set up, or a code of it not taken: a rule as `Rule`, with a code in the API.
     TwoStep(TwoStepRefused),
     /// A shorter retention time of the activity record, sent without saying that it removes as many
@@ -120,6 +123,10 @@ impl fmt::Display for Error {
             Error::Solution(why) => write!(f, "{why}"),
             Error::Sla(why) => write!(f, "{why}"),
             Error::Password(why) => write!(f, "{why}"),
+            Error::CurrentPasswordNeeded => f.write_str(
+                "changing your own e-mail address takes your current password, as a link to choose another one \
+                 goes there: send it in current_password",
+            ),
             Error::TwoStep(why) => write!(f, "{why}"),
             Error::RetentionNotConfirmed(why) => write!(f, "{why}"),
             Error::AnonymisingNotConfirmed(why) => f.write_str(why),

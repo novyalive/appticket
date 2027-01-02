@@ -150,6 +150,11 @@ describe('an entry of a change', () => {
     ['a first password', entry('agent.password_reset', {
       before: { has_local_password: false }, after: { has_local_password: true },
     }), 'Password reset', ['They had no local password before']],
+    ['a link to choose a password', entry('agent.password_link_sent', { by_whom: 'nobody', by_name: null }),
+      'Link to choose a new password sent', []],
+    ['a password chosen with a link', entry('agent.password_chosen_with_link', {
+      before: { has_local_password: true }, after: { has_local_password: true },
+    }), 'Password chosen with a link', []],
     ['a password removed', entry('agent.password_removed', {
       before: { has_local_password: true }, after: { has_local_password: false },
     }), 'Local password removed', []],
