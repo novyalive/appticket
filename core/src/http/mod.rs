@@ -37,7 +37,7 @@ use crate::slas::{Day, PriorityTime, SlaRefused, year_month_day};
 use crate::solution::{OutgoingMail, SolutionRefused};
 use crate::spreadsheet::Language;
 use crate::ticket_deadlines::Kind;
-use crate::two_step_sign_in::TwoStepRefused;
+use crate::two_step_sign_in::{TwoStepRefused, require_checkable};
 use crate::waiting::WaitingRefused;
 use crate::working_time::NoAnswer;
 use acting_agent::ActingAgent;
@@ -1629,18 +1629,24 @@ struct SignInUnderWay {
 /// that is next. The session and the sign-in under way take each other's place, as [`end_what_it_replaces`]
 /// does in the database.
 fn signed_in_or_next_step(jar: CookieJar, sign_in: SignIn) -> Response {
+    match with_its_cookies(jar, sign_in) {
+        (jar, None) => (jar, StatusCode::NO_CONTENT).into_response(),
+        (jar, Some(next_step)) => (jar, Json(SignInUnderWay { next_step })).into_response(),
+    }
+}
+
+/// `jar` with the cookies of [`signed_in_or_next_step`], and the step that is next, if one is.
+fn with_its_cookies(jar: CookieJar, sign_in: SignIn) -> (CookieJar, Option<SignInStep>) {
     match sign_in {
         SignIn::Completed { token, marks } => {
             let jar = without_sign_in_under_way(jar);
             let cookie = session_cookie(SESSION_COOKIE, "/", token);
-            let jar = jar.add(cookie).add(known_browser_cookie(&marks));
-            (jar, StatusCode::NO_CONTENT).into_response()
+            (jar.add(cookie).add(known_browser_cookie(&marks)), None)
         }
         SignIn::UnderWay { token, step } => {
             let jar = without_session(jar);
             let cookie = session_cookie(sign_in_under_way::COOKIE, SIGN_IN_PATH, token);
-            let next = SignInUnderWay { next_step: step };
-            (jar.add(cookie), Json(next)).into_response()
+            (jar.add(cookie), Some(step))
         }
     }
 }
@@ -1700,9 +1706,9 @@ async fn end_what_it_replaces(
 /// Signs an agent in and sets the session cookie. With something left to do before, such as giving a code of
 /// two-step sign-in or choosing a password in place of one given by someone else, the agent is not signed in
 /// yet: the answer is 200 with the step that is next, and the cookie is that of the sign-in under way,
-/// `hd_sign_in`, which opens nothing but the steps and lasts 10 minutes. The last step sets the session cookie. A browser has one of
-/// the two: the sign-in ends the one it had under way, and, when a step is left, signs out the agent whose
-/// session it had.
+/// `hd_sign_in`, which opens nothing but the steps and lasts 10 minutes. The last step sets the session
+/// cookie. A browser has one of the two: the sign-in ends the one it had under way, and, when a step is left,
+/// signs out the agent whose session it had.
 ///
 /// Repeated failures for the e-mail or from the same address are slowed, then refused for a
 /// while (`Retry-After` says how long) without the password being checked. Signing in also sets the cookie
@@ -1772,6 +1778,18 @@ struct GivenCode {
     code: String,
 }
 
+/// What a code that was taken came to.
+#[derive(Serialize, ToSchema)]
+struct CodeTaken {
+    /// What to do next, as in the answer to the password; null when nothing is left and the agent is signed in.
+    next_step: Option<SignInStep>,
+    /// How many recovery codes the agent has left, when the one taken was one; null after a code of the app.
+    recovery_codes_left: Option<i64>,
+    /// Whether the core has the key that the codes of the agent's app are checked with. Without it each sign-in
+    /// needs a recovery code.
+    key_works: bool,
+}
+
 /// Gives a code of the agent's authenticator app, or one of their recovery codes, the step of a sign-in under way
 /// that `give_code` names, and signs them in when nothing is left. A code is taken once, and one of the app
 /// while it is shown and for 30 seconds before and after.
@@ -1780,11 +1798,12 @@ struct GivenCode {
 /// wrong password does, and failed sign-ins count here: past the limits the code is refused for a while
 /// (429, `Retry-After` says how long) without being checked. So it is after 20 tries in 10 minutes, over all
 /// the sign-ins under way of an agent. Refused (409, `app_codes_not_checked`) for a code of the app while the
-/// core has not the key its codes are checked with, which counts as no failure: a recovery code is taken still.
-/// Without a sign-in under way it is refused (401), as for `PUT /api/session/under-way/password`.
+/// core has not the key its codes are checked with, which counts as no failure and no try: a recovery code is
+/// taken still. Without a sign-in under way it is refused (401), as for `PUT /api/session/under-way/password`,
+/// and so it is (409) when the code was given already: neither counts.
 #[utoipa::path(post, path = "/api/session/under-way/code", tag = "session", request_body = GivenCode,
-    responses((status = NO_CONTENT, description = "Signed in"),
-        (status = OK, body = SignInUnderWay, description = "The code is right, and a step is left"),
+    responses((status = OK, body = CodeTaken,
+            description = "The code is right: the agent is signed in, or a step is left"),
         (status = CONFLICT, body = Problem), (status = FORBIDDEN, body = Problem),
         (status = UNAUTHORIZED, body = Problem),
         (status = TOO_MANY_REQUESTS, body = Problem,
@@ -1794,12 +1813,14 @@ async fn give_code(
     ClientAddress(address): ClientAddress,
     jar: CookieJar,
     Json(GivenCode { code }): Json<GivenCode>,
-) -> Result<Response, ApiError> {
+) -> Result<(CookieJar, Json<CodeTaken>), ApiError> {
     let token = under_way_of(&jar).ok_or(ApiError::Unauthorized)?;
     // A code is judged by when it came, also when it then waits.
     let now = state.session_limits.now();
-    let whose = sign_in_under_way::whose(&state.db, &token, now).await?;
-    let (_, account) = whose.ok_or(ApiError::Unauthorized)?;
+    let step = SignInStep::GiveCode;
+    let (agent, account) = sign_in_under_way::require_next(&state.db, &token, step, now).await?;
+    let key = &state.installation_key;
+    require_checkable(&state.db, key, agent, &code).await?;
     let actor = Actor::nobody(address);
     let marks = marks_of(&jar);
     // Before the try: one refused here takes none of the agent's, who may be giving theirs elsewhere.
@@ -1821,8 +1842,10 @@ async fn give_code(
                 sign_in_under_way::give_code(&core.db, key, recording, &token, &marks, &code, now);
             Ok(match given.await? {
                 None => Checked::WrongCode,
-                Some(sign_in @ SignIn::Completed { .. }) => Checked::Completed(Ok(sign_in)),
-                Some(sign_in @ SignIn::UnderWay { .. }) => Checked::StepsLeft(Ok(sign_in)),
+                Some(taken) => match taken.sign_in {
+                    SignIn::Completed { .. } => Checked::Completed(Ok(taken)),
+                    SignIn::UnderWay { .. } => Checked::StepsLeft(Ok(taken)),
+                },
             })
         };
         // As in `change_password`: which refusal it is decides the answer.
@@ -1832,7 +1855,15 @@ async fn give_code(
             .await
     });
     match given.await? {
-        Ok(Some(Ok(sign_in))) => Ok(signed_in_or_next_step(jar, sign_in)),
+        Ok(Some(Ok(taken))) => {
+            let (jar, next_step) = with_its_cookies(jar, taken.sign_in);
+            let answer = CodeTaken {
+                next_step,
+                recovery_codes_left: taken.recovery_codes_left,
+                key_works: taken.key_works,
+            };
+            Ok((jar, Json(answer)))
+        }
         Ok(Some(Err(retry_after))) => Err(ApiError::TooManyTries { retry_after }),
         Ok(None) => Err(ApiError::TwoStep(TwoStepRefused::WrongCode)),
         Err(error) => Err(refused_or_internal(error)),
@@ -1860,8 +1891,9 @@ struct ChosenPassword {
 ///
 /// Without a sign-in under way it is refused (401): it ends 10 minutes after the password, once it is used
 /// or left, when the browser signs in anew, and when the password changes, the agent is deactivated or local
-/// sign-in is switched off. The agent then signs in again. After 20 tries in 10 minutes, over all the sign-ins
-/// under way of an agent, it is refused (429) until the 10 minutes have passed.
+/// sign-in is switched off. The agent then signs in again. While a code is to be given first it is refused (409),
+/// and counts as no try. After 20 tries in 10 minutes, over all the sign-ins under way of an agent, it is refused
+/// (429) until the 10 minutes have passed.
 #[utoipa::path(put, path = "/api/session/under-way/password", tag = "session",
     request_body = ChosenPassword,
     responses((status = NO_CONTENT, description = "Signed in"),
@@ -1877,8 +1909,11 @@ async fn choose_password(
 ) -> Result<Response, ApiError> {
     let token = under_way_of(&jar).ok_or(ApiError::Unauthorized)?;
     let marks = marks_of(&jar);
+    let now = state.session_limits.now();
+    let step = SignInStep::ChoosePassword;
+    sign_in_under_way::require_next(&state.db, &token, step, now).await?;
     // Before the turn, which only a sign-in under way is given.
-    match sign_in_under_way::count_try(&state.db, &token, state.session_limits.now()).await? {
+    match sign_in_under_way::count_try(&state.db, &token, now).await? {
         Try::Counted => {}
         Try::Ended => return Err(ApiError::Unauthorized),
         Try::TooMany { retry_after } => return Err(ApiError::TooManyTries { retry_after }),

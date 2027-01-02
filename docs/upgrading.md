@@ -118,7 +118,8 @@ the one before may not run on the database they leave: going back then means res
   or gives new recovery codes yet, so each agent keeps the ten they get.
 - **A script that signs in with an agent's e-mail and password** (`POST /api/session`) gets a step to do in place of a
   session, `give_code`, once that agent has set it up: give the code with `POST /api/session/under-way/code`, or use
-  an agent who has not set it up. The step comes before `choose_password`.
+  an agent who has not set it up. The answer to a right code is 200, and its `next_step` is null once the session is
+  open. The step comes before `choose_password`.
 - **A browser an agent signs in with has its own count of failed sign-ins,** for 90 days from the last sign-in
   there with a password: wrong passwords typed elsewhere with their e-mail address no longer hold them back in
   it ([the guide](guide/README.md#when-a-password-is-wrong)). It begins with the first sign-in after the

@@ -9213,7 +9213,7 @@
         "tags": [
           "session"
         ],
-        "summary": "Signs an agent in and sets the session cookie. With something left to do before, such as giving a code of\ntwo-step sign-in or choosing a password in place of one given by someone else, the agent is not signed in\nyet: the answer is 200 with the step that is next, and the cookie is that of the sign-in under way,\n`hd_sign_in`, which opens nothing but the steps and lasts 10 minutes. The last step sets the session cookie. A browser has one of\nthe two: the sign-in ends the one it had under way, and, when a step is left, signs out the agent whose\nsession it had.",
+        "summary": "Signs an agent in and sets the session cookie. With something left to do before, such as giving a code of\ntwo-step sign-in or choosing a password in place of one given by someone else, the agent is not signed in\nyet: the answer is 200 with the step that is next, and the cookie is that of the sign-in under way,\n`hd_sign_in`, which opens nothing but the steps and lasts 10 minutes. The last step sets the session\ncookie. A browser has one of the two: the sign-in ends the one it had under way, and, when a step is left,\nsigns out the agent whose session it had.",
         "description": "Repeated failures for the e-mail or from the same address are slowed, then refused for a\nwhile (`Retry-After` says how long) without the password being checked. Signing in also sets the cookie\n`hd_known_browser`, for 90 days: sent back with the next attempts, it has those for the agent's e-mail\ncounted apart from the ones of browsers they never signed in with. While local sign-in is\noff every attempt is refused before anything is checked, the same way for every account.",
         "operationId": "sign_in",
         "requestBody": {
@@ -9792,7 +9792,7 @@
           "session"
         ],
         "summary": "Gives a code of the agent's authenticator app, or one of their recovery codes, the step of a sign-in under way\nthat `give_code` names, and signs them in when nothing is left. A code is taken once, and one of the app\nwhile it is shown and for 30 seconds before and after.",
-        "description": "A wrong code (403, `wrong_code`) counts as a failed sign-in of the agent's account and from the address, as a\nwrong password does, and failed sign-ins count here: past the limits the code is refused for a while\n(429, `Retry-After` says how long) without being checked. So it is after 20 tries in 10 minutes, over all\nthe sign-ins under way of an agent. Refused (409, `app_codes_not_checked`) for a code of the app while the\ncore has not the key its codes are checked with, which counts as no failure: a recovery code is taken still.\nWithout a sign-in under way it is refused (401), as for `PUT /api/session/under-way/password`.",
+        "description": "A wrong code (403, `wrong_code`) counts as a failed sign-in of the agent's account and from the address, as a\nwrong password does, and failed sign-ins count here: past the limits the code is refused for a while\n(429, `Retry-After` says how long) without being checked. So it is after 20 tries in 10 minutes, over all\nthe sign-ins under way of an agent. Refused (409, `app_codes_not_checked`) for a code of the app while the\ncore has not the key its codes are checked with, which counts as no failure and no try: a recovery code is\ntaken still. Without a sign-in under way it is refused (401), as for `PUT /api/session/under-way/password`,\nand so it is (409) when the code was given already: neither counts.",
         "operationId": "give_code",
         "requestBody": {
           "content": {
@@ -9806,17 +9806,14 @@
         },
         "responses": {
           "200": {
-            "description": "The code is right, and a step is left",
+            "description": "The code is right: the agent is signed in, or a step is left",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SignInUnderWay"
+                  "$ref": "#/components/schemas/CodeTaken"
                 }
               }
             }
-          },
-          "204": {
-            "description": "Signed in"
           },
           "401": {
             "content": {
@@ -9873,7 +9870,7 @@
           "session"
         ],
         "summary": "Chooses the agent's own password in place of the one given by someone else, the step of a sign-in under\nway that `choose_password` names, and signs them in when nothing is left. Refused (409) for a password\nthat is too short, too long or easily guessed, that contains the agent's name, their e-mail or the help\ndesk's name, or that is the one given: `code` says which, and the sign-in goes on.",
-        "description": "Without a sign-in under way it is refused (401): it ends 10 minutes after the password, once it is used\nor left, when the browser signs in anew, and when the password changes, the agent is deactivated or local\nsign-in is switched off. The agent then signs in again. After 20 tries in 10 minutes, over all the sign-ins\nunder way of an agent, it is refused (429) until the 10 minutes have passed.",
+        "description": "Without a sign-in under way it is refused (401): it ends 10 minutes after the password, once it is used\nor left, when the browser signs in anew, and when the password changes, the agent is deactivated or local\nsign-in is switched off. The agent then signs in again. While a code is to be given first it is refused (409),\nand counts as no try. After 20 tries in 10 minutes, over all the sign-ins under way of an agent, it is refused\n(429) until the 10 minutes have passed.",
         "operationId": "choose_password",
         "requestBody": {
           "content": {
@@ -16158,6 +16155,38 @@
           }
         ],
         "description": "The SLA an agent chooses for a customer."
+      },
+      "CodeTaken": {
+        "type": "object",
+        "description": "What a code that was taken came to.",
+        "required": [
+          "key_works"
+        ],
+        "properties": {
+          "key_works": {
+            "type": "boolean",
+            "description": "Whether the core has the key that the codes of the agent's app are checked with. Without it each sign-in\nneeds a recovery code."
+          },
+          "next_step": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignInStep",
+                "description": "What to do next, as in the answer to the password; null when nothing is left and the agent is signed in."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recovery_codes_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many recovery codes the agent has left, when the one taken was one; null after a code of the app."
+          }
+        }
       },
       "Concerns": {
         "type": "string",

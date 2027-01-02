@@ -58,7 +58,7 @@ impl fmt::Display for TwoStepRefused {
             TwoStepRefused::WrongCode => "the code is wrong, or was used already",
             TwoStepRefused::AppCodesNotChecked => {
                 "the codes of the app cannot be checked now, as the help desk's installation has not the key it \
-                 had: use a recovery code, and tell whoever runs the help desk"
+                 had: use a recovery code, if you have one left, and tell whoever runs the help desk"
             }
         })
     }
@@ -343,8 +343,30 @@ pub async fn confirm(
     Ok(())
 }
 
-/// A code taken at a sign-in, with the entry of a recovery code.
-pub struct Taken(pub Option<Written>);
+/// Refuses `code` when it is one of the app of `agent` and the core has not the key that it is checked with. A
+/// sign-in asks before it counts anything: what cannot be checked is neither a try nor a failure, and leaves the
+/// agent's tries to their recovery codes.
+pub async fn require_checkable(
+    db: &PgPool,
+    key: &InstallationKey,
+    agent: Uuid,
+    code: &str,
+) -> Result<()> {
+    if authenticator_app::typed(code).is_some() && !key_works(db, key, agent).await? {
+        return Err(TwoStepRefused::AppCodesNotChecked.into());
+    }
+    Ok(())
+}
+
+/// A code taken at a sign-in.
+pub struct Taken {
+    /// How many recovery codes are left, when it was one.
+    pub recovery_codes_left: Option<i64>,
+    /// Whether the codes of the agent's app can be checked, as [`key_works`] says.
+    pub key_works: bool,
+    /// The entry of a recovery code.
+    pub entry: Option<Written>,
+}
 
 /// Takes `code`, of the app of `agent`, whom `tx` holds, or a recovery code of theirs: neither is taken again
 /// once `tx` is committed. `None` when it is not one to take. `recording` is by the agent, as they sign in.
@@ -356,9 +378,6 @@ pub async fn take_code(
     code: &str,
     now: OffsetDateTime,
 ) -> Result<Option<Taken>> {
-    let Some(code_of_app) = authenticator_app::typed(code) else {
-        return take_recovery_code(tx, recording, agent, code).await;
-    };
     let app: Option<(Uuid, Vec<u8>, i64)> = sqlx::query_as(
         "SELECT id, app_key, last_step FROM agent_sign_in_methods
          WHERE agent_id = $1 AND method = 'authenticator_app' FOR NO KEY UPDATE",
@@ -369,7 +388,11 @@ pub async fn take_code(
     let Some((method, encrypted, last)) = app else {
         return Ok(None);
     };
-    let app = decrypt(key, agent, &encrypted).ok_or(TwoStepRefused::AppCodesNotChecked)?;
+    let app = decrypt(key, agent, &encrypted);
+    let Some(code_of_app) = authenticator_app::typed(code) else {
+        return take_recovery_code(tx, recording, agent, code, app.is_some()).await;
+    };
+    let app = app.ok_or(TwoStepRefused::AppCodesNotChecked)?;
     let Some(step) = app.step_of(code_of_app, now, Some(last)) else {
         return Ok(None);
     };
@@ -378,7 +401,11 @@ pub async fn take_code(
         .bind(step)
         .execute(&mut **tx)
         .await?;
-    Ok(Some(Taken(None)))
+    Ok(Some(Taken {
+        recovery_codes_left: None,
+        key_works: true,
+        entry: None,
+    }))
 }
 
 async fn take_recovery_code(
@@ -386,6 +413,7 @@ async fn take_recovery_code(
     recording: Recording<'_>,
     agent: Uuid,
     code: &str,
+    key_works: bool,
 ) -> Result<Option<Taken>> {
     // However its groups are parted, and in small letters too.
     let code: String = (code.chars().filter(char::is_ascii_alphanumeric))
@@ -403,7 +431,11 @@ async fn take_recovery_code(
     let left = standing(&mut **tx, agent).await?.recovery_codes_left;
     let what = What::AgentRecoveryCodeUsed { left };
     let entry = write_entry_of_agent(tx, recording, what, agent).await?;
-    Ok(Some(Taken(Some(entry))))
+    Ok(Some(Taken {
+        recovery_codes_left: Some(left),
+        key_works,
+        entry: Some(entry),
+    }))
 }
 
 /// A recovery code as it is shown: four letters at a time, which is how whoever copies it by hand reads it.

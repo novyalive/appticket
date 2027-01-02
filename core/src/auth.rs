@@ -12,7 +12,7 @@ use crate::known_browsers::{self, Marks};
 use crate::passwords::Turn;
 use crate::roles::Grant;
 use crate::security_record::{self, Concerned, Recording, SignInMethod, What, Written};
-use crate::sign_in_under_way::{self, SignIn};
+use crate::sign_in_under_way::{self, Progress, SignIn};
 use crate::two_step_sign_in;
 
 /// Name of the cookie that carries an agent's session token.
@@ -487,8 +487,9 @@ pub async fn sign_in(
     if still_theirs.is_none() {
         return Ok(None);
     }
+    let progress = Progress::of_the_password(now);
     let (sign_in, entry) =
-        sign_in_under_way::go_on(&mut tx, recording, agent_id, marks, now, false, now).await?;
+        sign_in_under_way::go_on(&mut tx, recording, agent_id, marks, progress, now).await?;
     tx.commit().await?;
     security_record::log(entry);
     Ok(Some(sign_in))

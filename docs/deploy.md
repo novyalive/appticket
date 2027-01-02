@@ -436,8 +436,9 @@ same one to every install that the database moves to.
 
 The core remembers which key it uses by a value in the database derived from it, from which the key
 cannot be found. It starts also without a key, or with another one, and everything that needs none goes
-on; it encrypts no secret of an app and checks no code of one until the right key is there, and says what is wrong in its log, under **Mail and
-sign-in** in Administration, in the [activity record](guide/administration.md#of-operation) and with
+on; it encrypts no secret of an app and checks no code of one until the right key is there, and says what is
+wrong in its log, under **Mail and sign-in** in Administration, in the [activity
+record](guide/administration.md#of-operation) and with
 
 ```sh
 kubectl -n helpdesk exec deploy/hd-core -- hd installation-key
@@ -1050,6 +1051,9 @@ This is only for the requesters and the customers anonymised by hand, from their
 [anonymised by itself](#anonymising-by-itself) is done again by itself, but by the switches and the times that the
 backup has: if they were turned on, or the guided step after an upgrade was done, after the backup was made, nothing
 goes until that is done again. Look at **Personal data** in Administration once the core runs.
+
+[Two-step sign-in](guide/two-step-sign-in.md) too is as the backup has it: on for the agents who had it then, with the
+recovery codes that they had left. Once the core runs, ask the agents to look at it in **Your account**.
 
 #### The list of whom to anonymise again
 

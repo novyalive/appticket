@@ -2897,9 +2897,9 @@ export interface paths {
          * Signs an agent in and sets the session cookie. With something left to do before, such as giving a code of
          *     two-step sign-in or choosing a password in place of one given by someone else, the agent is not signed in
          *     yet: the answer is 200 with the step that is next, and the cookie is that of the sign-in under way,
-         *     `hd_sign_in`, which opens nothing but the steps and lasts 10 minutes. The last step sets the session cookie. A browser has one of
-         *     the two: the sign-in ends the one it had under way, and, when a step is left, signs out the agent whose
-         *     session it had.
+         *     `hd_sign_in`, which opens nothing but the steps and lasts 10 minutes. The last step sets the session
+         *     cookie. A browser has one of the two: the sign-in ends the one it had under way, and, when a step is left,
+         *     signs out the agent whose session it had.
          * @description Repeated failures for the e-mail or from the same address are slowed, then refused for a
          *     while (`Retry-After` says how long) without the password being checked. Signing in also sets the cookie
          *     `hd_known_browser`, for 90 days: sent back with the next attempts, it has those for the agent's e-mail
@@ -3163,8 +3163,9 @@ export interface paths {
          *     wrong password does, and failed sign-ins count here: past the limits the code is refused for a while
          *     (429, `Retry-After` says how long) without being checked. So it is after 20 tries in 10 minutes, over all
          *     the sign-ins under way of an agent. Refused (409, `app_codes_not_checked`) for a code of the app while the
-         *     core has not the key its codes are checked with, which counts as no failure: a recovery code is taken still.
-         *     Without a sign-in under way it is refused (401), as for `PUT /api/session/under-way/password`.
+         *     core has not the key its codes are checked with, which counts as no failure and no try: a recovery code is
+         *     taken still. Without a sign-in under way it is refused (401), as for `PUT /api/session/under-way/password`,
+         *     and so it is (409) when the code was given already: neither counts.
          */
         post: operations["give_code"];
         delete?: never;
@@ -3188,8 +3189,9 @@ export interface paths {
          *     desk's name, or that is the one given: `code` says which, and the sign-in goes on.
          * @description Without a sign-in under way it is refused (401): it ends 10 minutes after the password, once it is used
          *     or left, when the browser signs in anew, and when the password changes, the agent is deactivated or local
-         *     sign-in is switched off. The agent then signs in again. After 20 tries in 10 minutes, over all the sign-ins
-         *     under way of an agent, it is refused (429) until the 10 minutes have passed.
+         *     sign-in is switched off. The agent then signs in again. While a code is to be given first it is refused (409),
+         *     and counts as no try. After 20 tries in 10 minutes, over all the sign-ins under way of an agent, it is refused
+         *     (429) until the 10 minutes have passed.
          */
         put: operations["choose_password"];
         post?: never;
@@ -5279,6 +5281,20 @@ export interface components {
         } | {
             /** @enum {string} */
             choice: "none";
+        };
+        /** @description What a code that was taken came to. */
+        CodeTaken: {
+            /**
+             * @description Whether the core has the key that the codes of the agent's app are checked with. Without it each sign-in
+             *     needs a recovery code.
+             */
+            key_works: boolean;
+            next_step?: components["schemas"]["SignInStep"] | null;
+            /**
+             * Format: int64
+             * @description How many recovery codes the agent has left, when the one taken was one; null after a code of the app.
+             */
+            recovery_codes_left?: number | null;
         };
         /**
          * @description What an entry concerns.
@@ -17166,21 +17182,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The code is right, and a step is left */
+            /** @description The code is right: the agent is signed in, or a step is left */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SignInUnderWay"];
+                    "application/json": components["schemas"]["CodeTaken"];
                 };
-            };
-            /** @description Signed in */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             401: {
                 headers: {

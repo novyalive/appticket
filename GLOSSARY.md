@@ -88,13 +88,14 @@ _Avoid_: SSO, IdP, directory, authentication server
 **Sign-in under way**:
 A sign-in of an agent whose password was right and who has something left to do before their session
 opens, such as giving the code of two-step sign-in or choosing a password of their own in place of one
-given by someone else; it serves only for that. Not a sign-in through the identity provider that the browser has begun and has not come back
-from.
+given by someone else; it serves only for that. Not a sign-in through the identity provider that the
+browser has begun and has not come back from.
 _Avoid_: Partial session, pending login, half sign-in
 
 **Two-step sign-in**:
-What an agent can turn on for themselves, so that each sign-in with their password also asks for a code: one
-that an authenticator app shows, or a recovery code.
+What makes each sign-in of an agent with their password also ask for a code: one that an authenticator app
+shows, or a recovery code. The app makes its codes from a key, which the agent scans or types by hand; among
+what the installation's key encrypts, it is the app's secret.
 _Avoid_: Two-factor authentication, 2FA, MFA, OTP
 
 **Recovery code**:

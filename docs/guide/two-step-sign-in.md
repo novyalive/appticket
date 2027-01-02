@@ -14,7 +14,7 @@ codes of six digits. The help desk needs no particular one, and sends nothing to
 ## Setting it up
 
 1. Open **Your account** from your menu. Under **Two-step sign-in**, give your current password and press **Set up**.
-2. In the app, add an account and scan the code on the page. If you cannot scan it, type the key written beside it,
+2. In the app, add an account and scan the code on the page. If you cannot scan it, type the key written after it,
    and choose a code based on the time, with 6 digits, every 30 seconds, where the app asks.
 3. Type the code the app shows now, and press **Go on**. It proves that the app works.
 4. The page shows ten **recovery codes**. **Copy**, **Print** or **Save** them: they are shown only this once.
@@ -53,8 +53,9 @@ code**: capitals and dashes make no difference.
   [a password of your own](README.md#your-first-sign-in).
 
 If the page says that **the codes of the app cannot be checked now**, the help desk's installation lacks a key it needs.
-Sign in with a recovery code, and tell whoever runs the help desk: they [give it back the
+Sign in with a recovery code, if you have one left, and tell whoever runs the help desk: they [give it back the
 key](../deploy.md#the-installations-key). Until they do, nobody can set up two-step sign-in either.
 
-Somebody gave your right password and a wrong code? The [activity record](administration.md#of-security) says so, with
-the address it came from. If it was not you, change your password.
+Each wrong code given after your right password is in the [activity record](administration.md#of-security), with the
+address it came from. If you think that somebody else knows your password, change it, and ask an Administrator, or
+whoever else may read the record, to look there.
