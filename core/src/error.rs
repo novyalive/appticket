@@ -52,6 +52,9 @@ pub enum Error {
     PassageRemoved,
     /// A passage that the text does not have there any more: a rule as `Rule`, with a code in the API.
     PassageChanged,
+    /// The messages of a sender to discard as of a number that is not of the database as it is now: a rule as
+    /// `Rule`, with a code in the API.
+    CountAgain,
     /// Anonymising someone, or a customer, concerns something else than what was confirmed: what it is now, in
     /// short. A rule as `Rule`, with a code in the API.
     AnonymisingChanged(String),
@@ -136,6 +139,10 @@ impl fmt::Display for Error {
             Error::PassageChanged => f.write_str(
                 "the text or the conversation changed meanwhile, as when another passage is removed: \
                  nothing was removed; reload and select the passage again",
+            ),
+            Error::CountAgain => f.write_str(
+                "nothing was discarded: the number shown is not of the database as it is now, as after a \
+                 backup is restored; count the messages again",
             ),
             Error::AnonymisingChanged(now) => write!(
                 f,

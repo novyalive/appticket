@@ -86,6 +86,8 @@ const refusals: Partial<Record<NonNullable<Refused['code']>, Key>> = {
   passage_removed: 'error.passageRemoved',
   passage_changed: 'error.passageChanged',
   sender_not_whole: 'error.senderNotWhole',
+  // The database was restored between the number of messages and its confirmation.
+  count_again: 'error.countAgain',
   // The panel reads what it concerns again, and shows it.
   anonymising_changed: 'error.anonymisingChanged',
   already_anonymised: 'error.alreadyAnonymised',

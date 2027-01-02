@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::portal_messages::e_mail;
 use super::{ADA, Client, agent_with};
 use crate::customer_access::CustomerAccess;
-use crate::http::tickets::NEXT_CURSOR_HEADER;
+use crate::http::NEXT_CURSOR_HEADER;
 use crate::roles::Permission;
 use crate::testing;
 

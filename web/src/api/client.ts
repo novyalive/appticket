@@ -527,10 +527,10 @@ export function countInboxFrom(address: string): Promise<Schemas['WaitingFromAdd
   return json('GET', withQuery('/api/inbox/from-address', { address }))
 }
 
-/** Discards the messages from `address` counted `asOf` then, and returns how many it discarded. */
-export async function discardAllFrom(address: string, asOf: string): Promise<number> {
+/** Discards the messages from `address` counted `asOf` then, and returns how many it discarded and whether it finished. */
+export function discardAllFrom(address: string, asOf: string): Promise<Schemas['Discarded']> {
   const request: Schemas['DiscardAll'] = { address, as_of: asOf }
-  return (await json<Schemas['Discarded']>('POST', '/api/inbox/from-address/discard', request)).discarded
+  return json('POST', '/api/inbox/from-address/discard', request)
 }
 
 /** How many messages wait in the inbox, and how many of them are near or past the inbox time limit. */

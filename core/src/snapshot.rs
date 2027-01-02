@@ -10,11 +10,26 @@
 use std::fmt;
 use std::str::FromStr;
 
+use sqlx::PgPool;
+
 /// Which transactions' work a statement saw, as `pg_current_snapshot()` writes it: the first one still under way,
 /// the first one not begun yet, and those under way between the two. It says nothing of any row, so that one made
 /// up lets nobody reach more than what they can without it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot(String);
+
+impl Snapshot {
+    /// Whether it tells of transactions that the database has not come to yet: it is then of before the database
+    /// went back, as when a backup is restored, and would count what came since among what was there.
+    pub async fn is_ahead_of(&self, db: &PgPool) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "SELECT pg_snapshot_xmax($1::text::pg_snapshot) > pg_snapshot_xmax(pg_current_snapshot())",
+        )
+        .bind(&self.0)
+        .fetch_one(db)
+        .await
+    }
+}
 
 impl fmt::Display for Snapshot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -77,8 +92,6 @@ pub(crate) use there_in_snapshot;
 
 #[cfg(test)]
 mod tests {
-    use sqlx::PgPool;
-
     use super::*;
 
     /// PostgreSQL reads every snapshot that is read here, and what it gives as one is read.

@@ -48,8 +48,8 @@ type Done =
   | { kind: 'opened'; ticket: number; subject: string }
   | { kind: 'attached'; ticket: number }
   | { kind: 'discarded'; sender: string }
-  /** Of the `shown` messages that were to be discarded, `discarded` were. */
-  | { kind: 'allDiscarded'; sender: string; discarded: number; shown: number }
+  /** Of the `shown` messages that were to be discarded, `discarded` were; not `finished` when it stopped halfway. */
+  | { kind: 'allDiscarded'; sender: string; discarded: number; shown: number; finished: boolean }
 
 /** How many messages are read at a time as the agent goes on. */
 const pageSize = 30
@@ -70,10 +70,13 @@ async function readTo(sender: string, depth: number, ownRefresh: OwnRefresh) {
 
 export function Inbox({ sender, waiting, onChanged, onSignedOut }: Props) {
   const { t } = useI18n()
+  // An empty inbox has nothing to search, but a search that was there stays, with the keyboard in it.
+  const [searchable, setSearchable] = useState(false)
+  if (!searchable && (waiting || sender)) setSearchable(true)
   return (
     <div className="page inbox-page">
       <PageHead title={t('desk.inbox')} line={Boolean(waiting) && t('inbox.count', { count: waiting ?? 0 })} />
-      {(Boolean(waiting) || sender) && <Search sender={sender} />}
+      {searchable && <Search sender={sender} />}
       {/* Another search starts again from its first page, with nothing said of the one before. */}
       <Messages key={sender} sender={sender} onChanged={onChanged} onSignedOut={onSignedOut} />
     </div>
@@ -85,21 +88,37 @@ function Search({ sender }: { sender: string }) {
   const { t } = useI18n()
   const [text, setText] = useState(sender)
   const [shown, setShown] = useState(sender)
+  const form = useRef<HTMLFormElement>(null)
+  const field = useRef<HTMLInputElement>(null)
+  // A sender's link goes with the message it was on, and the keyboard with it: it goes on from the search that it
+  // started. The form takes it, not the field, which would open the keyboard of a phone over the messages.
+  const searched = useRef(sender)
+  useEffect(() => {
+    if (searched.current === sender) return
+    searched.current = sender
+    if (document.activeElement === document.body) form.current?.focus()
+  }, [sender])
   if (sender !== shown) {
     // The address changed from elsewhere (a sender's link, the back button): show what it asks for.
     setShown(sender)
     setText(sender)
   }
   return (
-    <form className="filter-row inbox-search" role="search" aria-label={t('inbox.search')}
+    <form className="filter-row" role="search" aria-label={t('inbox.search')} ref={form} tabIndex={-1}
       onSubmit={(e) => {
         e.preventDefault()
         go(inboxOfHref(text.trim()))
       }}>
-      <input type="search" aria-label={t('inbox.searchLabel')} placeholder={t('inbox.searchLabel')} value={text}
+      <input type="search" aria-label={t('inbox.searchLabel')} placeholder={t('inbox.searchLabel')} value={text} ref={field}
         autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(e) => setText(e.target.value)} />
       <button type="submit">{t('inbox.searchSubmit')}</button>
-      {sender && <button type="button" className="quiet" onClick={() => go(inboxHref)}>{t('inbox.showAll')}</button>}
+      {sender && (
+        <button type="button" className="quiet" onClick={() => {
+          go(inboxHref)
+          // The button goes with the search: the keyboard stays in it.
+          field.current?.focus()
+        }}>{t('inbox.showAll')}</button>
+      )}
     </form>
   )
 }
@@ -114,6 +133,24 @@ function Messages({ sender, onChanged: onChangedHere, onSignedOut }: Omit<Props,
   // Read by the page itself, so that no change made on a page left before it touches what it shows.
   const { data, error: loadError, reload } = useLoad(load, onSignedOut)
   const messages = data?.messages ?? null
+  // What the search found, said once as it is first read, and taken away for good once messages that went or came
+  // make it untrue.
+  const [found, setFound] = useState<{ count: number; more: boolean; holds: boolean } | null>(null)
+  if (sender && data) {
+    const count = data.messages.length
+    const more = data.next !== null
+    if (!found) setFound({ count, more, holds: true })
+    else if (found.holds && !(found.more ? count >= found.count : count === found.count && !more)) {
+      setFound({ ...found, holds: false })
+    }
+  }
+  const outcome = (
+    <p className="visually-hidden" role="status">
+      {found?.holds && (found.count === 0
+        ? t('inbox.noneFrom', { sender })
+        : t(found.more ? 'inbox.foundOrMore' : 'inbox.found', { count: found.count, sender }))}
+    </p>
+  )
   // Mail is read every few seconds, so the list follows it.
   usePoll(reload)
   const onChanged = () => {
@@ -171,19 +208,21 @@ function Messages({ sender, onChanged: onChangedHere, onSignedOut }: Omit<Props,
         return t('inbox.discarded', { sender: done.sender })
       case 'allDiscarded': {
         const discarded = t('inbox.allDiscarded', { count: done.discarded, sender: done.sender })
+        if (!done.finished) return `${discarded} ${t('inbox.discardingStopped')}`
         const left = done.shown - done.discarded
         return left > 0 ? `${discarded} ${t('inbox.allDiscardedBut', { count: left })}` : discarded
       }
     }
   }
 
-  if (messages === null) return failed
+  if (messages === null) return <>{outcome}{failed}</>
   return (
     <>
+      {outcome}
       {failed}
       {error !== null && <p className="error" role="alert">{errorText(error)}</p>}
       {done && (
-        <p className="done" role="status" ref={doneLine} tabIndex={-1}>
+        <p className={done.kind === 'allDiscarded' && !done.finished ? 'notice' : 'done'} role="status" ref={doneLine} tabIndex={-1}>
           {doneText(done)}{' '}
           {'ticket' in done && (
             <a href={ticketHref(done.ticket)}>{t('inbox.goToTicket', { number: done.ticket })}</a>
@@ -215,7 +254,7 @@ function Messages({ sender, onChanged: onChangedHere, onSignedOut }: Omit<Props,
       )}
       {data?.next && (
         <p className="inbox-more">
-          <WaitingButton busy={readingOn} onClick={() => void more(messages.length)}>{t('inbox.more')}</WaitingButton>
+          <WaitingButton busy={readingOn} onClick={() => void more(messages.length)}>{t(readingOn ? 'bench.loading' : 'inbox.more')}</WaitingButton>
         </p>
       )}
     </>
@@ -239,8 +278,8 @@ function AllFromSender({ sender, onChanged, onDone, onSignedOut }: {
     const { messages: shown, as_of: asOf } = await countInboxFrom(sender)
     if (shown > 0 && !window.confirm(t('inbox.confirmDiscardAll', { count: shown, sender }))) return
     try {
-      const discarded = shown > 0 ? await discardAllFrom(sender, asOf) : 0
-      onDone({ kind: 'allDiscarded', sender, discarded, shown })
+      const { discarded, finished } = shown > 0 ? await discardAllFrom(sender, asOf) : { discarded: 0, finished: true }
+      onDone({ kind: 'allDiscarded', sender, discarded, shown, finished })
     } finally {
       // Also when it stopped halfway: some of them are gone.
       onChanged()

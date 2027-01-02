@@ -15,6 +15,7 @@
   "error.passageRemoved": "Da questo ticket è stato rimosso un passaggio dopo che hai iniziato a scrivere. Controlla che il tuo testo non lo contenga prima di inviarlo.",
   "error.passageChanged": "Nel frattempo il testo o la conversazione sono cambiati, perciò non è stato rimosso nulla. Chiudi questo pannello e seleziona di nuovo il passaggio.",
   "error.senderNotWhole": "Cerca un indirizzo per intero, come ada@example.com, o un dominio per intero, come example.com.",
+  "error.countAgain": "Non è stato scartato nulla: il numero dei messaggi non è quello del database com'è ora. Premi di nuovo il pulsante per contarli.",
   "error.alreadyAnonymised": "Non è stato modificato nulla: l'anonimizzazione era già stata fatta, o è già iniziata.",
   "error.anonymisingChanged": "Non è stato anonimizzato nulla: nel frattempo i dati interessati sono cambiati. Rileggili e conferma di nuovo.",
   "error.ticketNotWaiting": "Il ticket non è più in attesa: il motivo dell'attesa non è stato cambiato.",
@@ -2099,6 +2100,12 @@
   "inbox.onlyFrom": "Mostra solo i messaggi di {address}",
   "inbox.onlyOf": "Solo i messaggi di {sender}.",
   "inbox.noneFrom": "Nessun messaggio di {sender} in attesa.",
+  "inbox.found": {
+    "one": "{count} messaggio di {sender}.",
+    "many": "{count} di messaggi di {sender}.",
+    "other": "{count} messaggi di {sender}."
+  },
+  "inbox.foundOrMore": "{count} o più messaggi di {sender}.",
   "inbox.more": "Mostra altri",
   "inbox.discardAll": "Scarta tutti quelli di questo mittente",
   "inbox.discardingAll": "I messaggi vengono scartati…",
@@ -2112,6 +2119,7 @@
     "many": "{count} di messaggi di {sender} scartati.",
     "other": "{count} messaggi di {sender} scartati."
   },
+  "inbox.discardingStopped": "L'operazione si è interrotta a metà: premi di nuovo il pulsante per continuare con quelli rimasti.",
   "inbox.allDiscardedBut": {
     "one": "{count} nel frattempo è stato smistato da altri o è cambiato.",
     "many": "{count} di messaggi nel frattempo sono stati smistati da altri o sono cambiati.",

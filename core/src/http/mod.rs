@@ -8,7 +8,7 @@ use anyhow::Context;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, FromRequestParts, State},
-    http::{HeaderValue, StatusCode, header, request::Parts},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header, request::Parts},
     middleware::from_fn_with_state,
     response::{IntoResponse, Response},
     routing::get,
@@ -702,6 +702,8 @@ pub enum ApiError {
     PassageChanged,
     /// The inbox searched by what is neither a whole address nor a whole domain.
     SenderNotWhole,
+    /// All the messages of a sender to discard, by a number that is not of the database as it is now.
+    CountAgain,
     /// Anonymising confirmed for something else than what it concerns now.
     AnonymisingChanged(String),
     /// Anonymising confirmed for who, or what, is anonymised already: the sentence that says so.
@@ -847,6 +849,13 @@ impl IntoResponse for ApiError {
                     "the sender must be a whole address, such as ada@example.com, or a whole \
                      domain, such as example.com"
                         .into(),
+                )
+            }
+            ApiError::CountAgain => {
+                code = Some(ProblemCode::CountAgain);
+                (
+                    StatusCode::CONFLICT,
+                    crate::error::Error::CountAgain.to_string(),
                 )
             }
             ApiError::AnonymisingChanged(now) => {
@@ -1079,14 +1088,60 @@ fn optional_id(value: Option<&str>, what: &str) -> Result<Option<Uuid>, ApiError
 }
 
 /// The end of the page read last, which a list read in pages is asked to go on from: `None` for its
-/// first page; `of` names the list in the refusal.
-fn page_before(value: Option<&str>, of: &str) -> Result<Option<PageEnd>, ApiError> {
+/// first page. One that no page gave is refused as the list says it.
+fn page_end(
+    value: Option<&str>,
+    refusal: impl FnOnce() -> ApiError,
+) -> Result<Option<PageEnd>, ApiError> {
     match value.map(str::trim) {
         None | Some("") => Ok(None),
-        Some(before) => before.parse().map(Some).map_err(|()| {
-            ApiError::BadRequest(format!("before must be the next of a page of {of}"))
-        }),
+        Some(end) => end.parse().map(Some).map_err(|()| refusal()),
     }
+}
+
+/// [`page_end`] for a list that is asked for what is `before`; `of` names the list in the refusal.
+fn page_before(value: Option<&str>, of: &str) -> Result<Option<PageEnd>, ApiError> {
+    page_end(value, || {
+        ApiError::BadRequest(format!("before must be the next of a page of {of}"))
+    })
+}
+
+/// The header in which a page of the ticket list, or of the inbox, gives the cursor of the next page.
+pub const NEXT_CURSOR_HEADER: &str = "hd-next-cursor";
+
+/// The most rows a page of these lists holds, and how many it holds when no size is asked for.
+const PAGE_LIMIT: u16 = 200;
+
+/// The size of a page the `limit` parameter asks for.
+fn page_limit(limit: Option<&str>) -> Result<u16, ApiError> {
+    match limit.map(str::trim) {
+        None | Some("") => Ok(PAGE_LIMIT),
+        Some(limit) => match limit.parse() {
+            Ok(limit) if (1..=PAGE_LIMIT).contains(&limit) => Ok(limit),
+            _ => Err(ApiError::BadRequest(format!(
+                "the size of a page, limit, must be a number from 1 to {PAGE_LIMIT}"
+            ))),
+        },
+    }
+}
+
+/// The refusal of a cursor that the list did not give.
+fn unknown_cursor() -> ApiError {
+    ApiError::BadRequest(
+        "the cursor is not one the list gave: read the list again from its first page, without a \
+         cursor"
+            .into(),
+    )
+}
+
+/// The headers of a page after which the one of `cursor` comes, if any.
+fn next_page(cursor: Option<&str>) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    // Hexadecimal digits, or digits and signs, which any header takes.
+    if let Some(cursor) = cursor.and_then(|cursor| HeaderValue::from_str(cursor).ok()) {
+        headers.insert(HeaderName::from_static(NEXT_CURSOR_HEADER), cursor);
+    }
+    headers
 }
 
 /// Why a request failed, in words an agent can read.
@@ -1207,6 +1262,9 @@ pub enum ProblemCode {
     PassageChanged,
     /// The inbox searched by something that is neither a whole address nor a whole domain.
     SenderNotWhole,
+    /// The messages of a sender to discard as of a number that is not of the database as it is now, as after a
+    /// backup is restored: nothing was discarded.
+    CountAgain,
     /// Anonymising confirmed for something else than what it concerns now, which `error` says in short:
     /// nothing was changed.
     AnonymisingChanged,
@@ -1797,6 +1855,7 @@ impl From<crate::error::Error> for ApiError {
             crate::error::Error::UnencryptedNotAcknowledged => ApiError::UnencryptedNotAcknowledged,
             crate::error::Error::PassageRemoved => ApiError::PassageRemoved,
             crate::error::Error::PassageChanged => ApiError::PassageChanged,
+            crate::error::Error::CountAgain => ApiError::CountAgain,
             crate::error::Error::AnonymisingChanged(now) => ApiError::AnonymisingChanged(now),
             crate::error::Error::SessionEnded => ApiError::Unauthorized,
             crate::error::Error::Internal(error) => ApiError::Internal(error),
